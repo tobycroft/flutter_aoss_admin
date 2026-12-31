@@ -74,18 +74,24 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(
+        title: const Text('登录'),
+        centerTitle: true,
+        // 登录是入口页，无需返回按钮；隐藏 leading 避免出现空的返回箭头。
+        automaticallyImplyLeading: false,
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.storage, size: 64, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 16),
+              Icon(Icons.storage, size: 56, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 12),
               const Text(
                 'AossTGW 控制台',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 32),
               TextField(
