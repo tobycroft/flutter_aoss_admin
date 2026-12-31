@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -77,12 +79,15 @@ class ApiClient {
   }
 
   /// 返回原始 bytes（用于验证码 GIF 图片）。
-  Future<ResponseBody> getRaw(String path) async {
+  Future<Uint8List> getRaw(String path) async {
     final resp = await _dio.get<dynamic>(
       path,
       options: Options(responseType: ResponseType.bytes),
     );
-    return resp.data as ResponseBody;
+    final data = resp.data;
+    if (data is Uint8List) return data;
+    if (data is List<int>) return Uint8List.fromList(data);
+    throw ApiException('验证码返回类型异常');
   }
 
   Future<T> post<T>(String path, [Map<String, dynamic>? body]) async {

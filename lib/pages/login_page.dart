@@ -32,9 +32,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   Future<void> _loadCaptcha() async {
     try {
       final api = ref.read(apiClientProvider);
-      final resp = await api.getRaw('/admin/captcha/gif');
-      final bytes = await resp.stream.expand((e) => e).toList();
-      if (mounted) setState(() => _captchaBytes = bytes);
+      final bytes = await api.getRaw('/admin/captcha/gif');
+      if (mounted) {
+        setState(() {
+          _captchaBytes = bytes;
+          _error = null;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _error = '验证码加载失败，点击图片重试');
@@ -120,40 +124,43 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 onSubmitted: (_) => _submit(),
               ),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _captcha,
-                      decoration: const InputDecoration(
-                        labelText: '验证码',
-                        prefixIcon: Icon(Icons.shield_outlined),
-                        border: OutlineInputBorder(),
-                      ),
+              TextField(
+                controller: _captcha,
+                decoration: const InputDecoration(
+                  labelText: '验证码',
+                  prefixIcon: Icon(Icons.shield_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // 验证码图片独占一行，放大显示，点击刷新。
+              Center(
+                child: GestureDetector(
+                  onTap: _loadCaptcha,
+                  child: Container(
+                    height: 64,
+                    width: 220,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey),
+                      borderRadius: BorderRadius.circular(8),
+                      color: Colors.grey[100],
                     ),
+                    clipBehavior: Clip.antiAlias,
+                    child: _captchaBytes == null
+                        ? const Center(child: Text('点击加载验证码'))
+                        : Image.memory(
+                            Uint8List.fromList(_captchaBytes!),
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) =>
+                                const Center(child: Text('加载失败，点击重试')),
+                          ),
                   ),
-                  const SizedBox(width: 12),
-                  GestureDetector(
-                    onTap: _loadCaptcha,
-                    child: Container(
-                      height: 48,
-                      width: 110,
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey),
-                        borderRadius: BorderRadius.circular(4),
-                        color: Colors.grey[100],
-                      ),
-                      child: _captchaBytes == null
-                          ? const Center(child: Text('点击加载'))
-                          : Image.memory(
-                              Uint8List.fromList(_captchaBytes!),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) =>
-                                  const Center(child: Text('加载失败')),
-                            ),
-                    ),
-                  ),
-                ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Center(
+                child: Text('点击图片刷新验证码',
+                    style: TextStyle(fontSize: 12, color: Colors.grey)),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 16),
