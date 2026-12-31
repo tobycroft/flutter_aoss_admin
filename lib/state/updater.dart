@@ -10,6 +10,9 @@ import 'package:path_provider/path_provider.dart';
 /// GitHub 仓库（与 remote 一致）。
 const gitRepo = 'tobycroft/flutter_aoss_admin';
 
+/// 发布通道：stable=正式版，preview=测试版（CI 通过 --dart-define 注入）。
+const appChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'stable');
+
 @immutable
 class UpdateInfo {
   final String latestVersion; // 形如 v1.0.1+2
@@ -38,21 +41,51 @@ class Updater {
     return int.tryParse(info.buildNumber) ?? 0;
   }
 
-  /// 查询 GitHub latest release，返回是否有更新。
+  /// 查询 GitHub release，返回是否有更新。
+  /// 正式版只查 `/releases/latest`（GitHub 自动忽略预发布）；
+  /// 测试版从 `/releases` 里取最新一条 prerelease。
   Future<UpdateInfo> check() async {
     final current = await currentBuild();
-    final resp = await _dio.get<dynamic>(
-      'https://api.github.com/repos/$gitRepo/releases/latest',
-      options: Options(headers: {'Accept': 'application/vnd.github+json'}),
-    );
-    final map = resp.data is String
-        ? jsonDecode(resp.data as String) as Map<String, dynamic>
-        : resp.data as Map<String, dynamic>;
-    final tag = map['tag_name']?.toString() ?? '';
-    // tag 形如 v1.0.1+2，取 + 后的 build number 作为比较依据。
-    final build = int.tryParse(tag.split('+').last) ?? 0;
+    Map<String, dynamic>? release;
+    if (appChannel == 'preview') {
+      final resp = await _dio.get<dynamic>(
+        'https://api.github.com/repos/$gitRepo/releases?per_page=30',
+        options: Options(headers: {'Accept': 'application/vnd.github+json'}),
+      );
+      final raw = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map && item['prerelease'] == true) {
+            release = Map<String, dynamic>.from(item);
+            break;
+          }
+        }
+      }
+    } else {
+      final resp = await _dio.get<dynamic>(
+        'https://api.github.com/repos/$gitRepo/releases/latest',
+        options: Options(headers: {'Accept': 'application/vnd.github+json'}),
+      );
+      final raw = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+      if (raw is Map) {
+        release = Map<String, dynamic>.from(raw);
+      }
+    }
+    if (release == null) {
+      return const UpdateInfo(
+        latestVersion: '',
+        latestBuild: 0,
+        apkUrl: '',
+        releaseNotes: '',
+        hasUpdate: false,
+      );
+    }
+    final tag = release['tag_name']?.toString() ?? '';
+    // tag 形如 v1.0.1+2 或 v1.0.1-preview+2，取 + 后的 build number 比较。
+    final match = RegExp(r'\+(\d+)').firstMatch(tag);
+    final build = int.tryParse(match?.group(1) ?? '') ?? 0;
     String apkUrl = '';
-    final assets = map['assets'];
+    final assets = release['assets'];
     if (assets is List) {
       for (final a in assets) {
         if (a is Map && (a['name']?.toString().endsWith('.apk') ?? false)) {
@@ -65,7 +98,7 @@ class Updater {
       latestVersion: tag,
       latestBuild: build,
       apkUrl: apkUrl,
-      releaseNotes: map['body']?.toString() ?? '',
+      releaseNotes: release['body']?.toString() ?? '',
       hasUpdate: build > current && apkUrl.isNotEmpty,
     );
   }

@@ -180,6 +180,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('检查更新'),
+            subtitle: Text(
+                appChannel == 'preview' ? '当前通道：测试版（Preview）' : '当前通道：正式版'),
             trailing: const Icon(Icons.chevron_right),
             onTap: _checkUpdate,
           ),
