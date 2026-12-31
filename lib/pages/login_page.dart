@@ -1,0 +1,174 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/api_client.dart';
+import '../api/api_exception.dart';
+import '../state/auth_state.dart';
+
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  ConsumerState<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends ConsumerState<LoginPage> {
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  final _captcha = TextEditingController();
+  bool _submitting = false;
+  bool _obscure = true;
+  String? _error;
+  List<int>? _captchaBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCaptcha();
+  }
+
+  Future<void> _loadCaptcha() async {
+    try {
+      final api = ref.read(apiClientProvider);
+      final resp = await api.getRaw('/admin/captcha/gif');
+      final bytes = await resp.stream.expand((e) => e).toList();
+      if (mounted) setState(() => _captchaBytes = bytes);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '验证码加载失败，点击图片重试');
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _error = '请输入用户名和密码');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(authStateProvider.notifier)
+          .login(username, password, _captcha.text.trim());
+      // 路由监听 loggedIn 自动跳转，这里无需手动 navigator。
+    } on ApiException catch (e) {
+      setState(() {
+        _error = e.message;
+      });
+      _loadCaptcha();
+    } catch (_) {
+      setState(() => _error = '网络请求失败');
+      _loadCaptcha();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Icon(Icons.storage, size: 64, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 16),
+              const Text(
+                'AossTGW 控制台',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 32),
+              TextField(
+                controller: _username,
+                decoration: const InputDecoration(
+                  labelText: '用户名',
+                  prefixIcon: Icon(Icons.person_outline),
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _password,
+                obscureText: _obscure,
+                decoration: InputDecoration(
+                  labelText: '密码',
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                  border: const OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _submit(),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _captcha,
+                      decoration: const InputDecoration(
+                        labelText: '验证码',
+                        prefixIcon: Icon(Icons.shield_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  GestureDetector(
+                    onTap: _loadCaptcha,
+                    child: Container(
+                      height: 48,
+                      width: 110,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey),
+                        borderRadius: BorderRadius.circular(4),
+                        color: Colors.grey[100],
+                      ),
+                      child: _captchaBytes == null
+                          ? const Center(child: Text('点击加载'))
+                          : Image.memory(
+                              Uint8List.fromList(_captchaBytes!),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) =>
+                                  const Center(child: Text('加载失败')),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: TextStyle(color: Colors.red[700])),
+              ],
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _submitting ? null : _submit,
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                child: _submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('登 录'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
