@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
@@ -41,7 +40,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = '验证码加载失败，点击图片重试');
+        setState(() => _error = '验证码加载失败，请检查手机网络后点击图片重试');
       }
     }
   }
@@ -81,8 +80,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       appBar: AppBar(
         title: const Text('登录'),
         centerTitle: true,
-        // 登录是入口页，无需返回按钮；隐藏 leading 避免出现空的返回箭头。
         automaticallyImplyLeading: false,
+        // 登录是根路由，没有上一级页面，返回键直接退出 App 回到桌面。
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回',
+          onPressed: () => SystemNavigator.pop(),
+        ),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
