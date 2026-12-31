@@ -87,7 +87,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
       'username': username,
       'password': password,
       'code': captcha,
-      'client_type': 'mobile',
     });
     final token = data['token']?.toString() ?? '';
     if (token.isEmpty) {

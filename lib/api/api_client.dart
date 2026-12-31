@@ -45,8 +45,6 @@ final dioProvider = Provider<Dio>((ref) {
         if (token != null && token.isNotEmpty) {
           options.headers['admin-token'] = token;
         }
-        // 移动端标识：后端按此走 mobile_token 会话。
-        options.headers['admin-client'] = 'mobile';
         handler.next(options);
       },
       onError: (e, handler) {
