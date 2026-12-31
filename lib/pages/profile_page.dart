@@ -152,7 +152,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       body: ListView(
         children: [
           const SizedBox(height: 24),
-          const Icon(Icons.account_circle, size: 80, color: Colors.grey),
+          Icon(Icons.account_circle, size: 80, color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
           Text(
             (user?.nickname.isNotEmpty ?? false)
@@ -163,9 +163,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
           const SizedBox(height: 4),
           if (user?.isSuper == true)
-            const Text('超级管理员',
+            Text('超级管理员',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.blue)),
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary)),
           const SizedBox(height: 32),
           ListTile(
             leading: const Icon(Icons.info_outline),
