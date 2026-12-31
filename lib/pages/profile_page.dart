@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_file/open_file.dart';
 
 import '../state/auth_state.dart';
+import '../state/theme_state.dart';
 import '../state/updater.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -14,6 +15,37 @@ class ProfilePage extends ConsumerStatefulWidget {
 
 class _ProfilePageState extends ConsumerState<ProfilePage> {
   double _progress = 0;
+
+  String _themeLabel(ThemeMode mode) => switch (mode) {
+        ThemeMode.light => '亮色',
+        ThemeMode.dark => '暗色',
+        _ => '跟随系统',
+      };
+
+  Future<void> _pickThemeMode(WidgetRef ref) async {
+    final current = ref.read(themeModeProvider);
+    final selected = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final mode in [ThemeMode.system, ThemeMode.light, ThemeMode.dark])
+              ListTile(
+                title: Text(_themeLabel(mode)),
+                trailing: mode == current
+                    ? const Icon(Icons.check)
+                    : const SizedBox.shrink(),
+                onTap: () => Navigator.pop(context, mode),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null) {
+      await ref.read(themeModeProvider.notifier).setMode(selected);
+    }
+  }
 
   Future<void> _checkUpdate() async {
     final updater = ref.read(updaterProvider);
@@ -149,6 +181,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             title: const Text('检查更新'),
             trailing: const Icon(Icons.chevron_right),
             onTap: _checkUpdate,
+          ),
+          ListTile(
+            leading: const Icon(Icons.brightness_6_outlined),
+            title: const Text('深色模式'),
+            subtitle: Text(_themeLabel(ref.watch(themeModeProvider))),
+            onTap: () => _pickThemeMode(ref),
           ),
           const Divider(),
           ListTile(
