@@ -37,6 +37,9 @@ final dioProvider = Provider<Dio>((ref) {
       headers: {'Accept': 'application/json'},
     ),
   );
+  // 手动维护 Cookie：Dio 默认不保存响应的 Set-Cookie，而 GIF 验证码答案
+  // 的哈希存放在 admin_captcha Cookie 中，登录时必须带回服务端。
+  final cookies = <String, String>{};
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) async {
@@ -45,7 +48,36 @@ final dioProvider = Provider<Dio>((ref) {
         if (token != null && token.isNotEmpty) {
           options.headers['admin-token'] = token;
         }
+        if (cookies.isNotEmpty) {
+          options.headers['Cookie'] = cookies.entries
+              .map((e) => '${e.key}=${e.value}')
+              .join('; ');
+        }
         handler.next(options);
+      },
+      onResponse: (response, handler) {
+        final rawSetCookies = response.headers['set-cookie'] ??
+            response.headers.map.entries
+                .where((e) => e.key.toLowerCase() == 'set-cookie')
+                .expand((e) => e.value);
+        for (final raw in rawSetCookies) {
+          final parts = raw.split(';');
+          final nv = parts.first.trim();
+          final idx = nv.indexOf('=');
+          if (idx <= 0) continue;
+          final name = nv.substring(0, idx).trim();
+          final value = nv.substring(idx + 1).trim();
+          final expired = parts.any((p) {
+            final lower = p.trim().toLowerCase();
+            return lower == 'max-age=0' || lower.startsWith('max-age=-');
+          });
+          if (value.isEmpty || expired) {
+            cookies.remove(name);
+          } else {
+            cookies[name] = value;
+          }
+        }
+        handler.next(response);
       },
       onError: (e, handler) {
         handler.next(e);

@@ -82,11 +82,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<void> login(String username, String password, String captcha) async {
+  Future<void> login(
+    String username,
+    String password, {
+    String? captchaCode,
+    String? turnstileToken,
+  }) async {
     final data = await _api.post<Map<String, dynamic>>('/admin/login/index', {
       'username': username,
       'password': password,
-      'code': captcha,
+      if (captchaCode != null && captchaCode.isNotEmpty) 'code': captchaCode,
+      if (turnstileToken != null && turnstileToken.isNotEmpty)
+        'turnstile_token': turnstileToken,
     });
     final token = data['token']?.toString() ?? '';
     if (token.isEmpty) {

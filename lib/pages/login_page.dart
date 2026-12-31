@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
@@ -20,12 +23,69 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   bool _submitting = false;
   bool _obscure = true;
   String? _error;
+
+  // 服务端决定验证码类型：turnstile（生产默认）或 gif（未配置 Turnstile 时）。
+  String? _captchaType;
+  bool _needCaptcha = true;
   List<int>? _captchaBytes;
+  String _turnstileSiteKey = '';
+  String? _turnstileToken;
+  bool _turnstileLoading = true;
+  bool _turnstileError = false;
+  WebViewController? _turnstileController;
 
   @override
   void initState() {
     super.initState();
-    _loadCaptcha();
+    _loadCaptchaChallenge();
+  }
+
+  Future<void> _loadCaptchaChallenge() async {
+    try {
+      final api = ref.read(apiClientProvider);
+      final data = await api.get<Map<String, dynamic>>('/admin/login/captcha_required');
+      if (!mounted) return;
+      final need = data['need_captcha'] == true;
+      if (!need) {
+        setState(() {
+          _needCaptcha = false;
+          _captchaType = 'none';
+          _captchaBytes = null;
+          _turnstileController = null;
+          _error = null;
+        });
+        return;
+      }
+      if (data['captcha_type']?.toString() == 'turnstile') {
+        final siteKey = data['site_key']?.toString() ?? '';
+        setState(() {
+          _needCaptcha = true;
+          _captchaType = 'turnstile';
+          _turnstileSiteKey = siteKey;
+          _turnstileToken = null;
+          _turnstileLoading = true;
+          _turnstileError = false;
+          _captchaBytes = null;
+          _error = null;
+        });
+        _initTurnstile();
+      } else {
+        setState(() {
+          _needCaptcha = true;
+          _captchaType = 'gif';
+          _turnstileToken = null;
+          _turnstileController = null;
+        });
+        await _loadCaptcha();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _captchaType = 'none';
+          _error = '验证码配置加载失败，请检查手机网络后重试';
+        });
+      }
+    }
   }
 
   Future<void> _loadCaptcha() async {
@@ -38,10 +98,114 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           _error = null;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _error = '验证码加载失败，请检查手机网络后点击图片重试');
       }
+    }
+  }
+
+  void _initTurnstile() {
+    if (_turnstileSiteKey.isEmpty) {
+      setState(() {
+        _turnstileLoading = false;
+        _turnstileError = true;
+        _error = '人机验证配置缺失，请联系管理员';
+      });
+      return;
+    }
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.transparent)
+      ..addJavaScriptChannel(
+        'TurnstileChannel',
+        onMessageReceived: (message) {
+          if (!mounted) return;
+          final raw = message.message;
+          if (raw == 'error' || raw == 'expired') {
+            setState(() {
+              _turnstileToken = null;
+              _turnstileError = raw == 'error';
+              _turnstileLoading = false;
+            });
+            return;
+          }
+          setState(() {
+            _turnstileToken = raw;
+            _turnstileError = false;
+            _turnstileLoading = false;
+          });
+        },
+      )
+      ..loadHtmlString(
+        _turnstileHtml(_turnstileSiteKey),
+        baseUrl: ref.read(baseUrlProvider),
+      );
+    _turnstileController = controller;
+  }
+
+  String _turnstileHtml(String siteKey) {
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+<style>
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+#turnstile-widget { display: flex; justify-content: center; min-height: 65px; }
+</style>
+</head>
+<body>
+<div id="turnstile-widget"></div>
+<script>
+(function () {
+  var sitekey = ${jsonEncode(siteKey)};
+  var attempts = 0;
+  function send(msg) {
+    if (window.TurnstileChannel && window.TurnstileChannel.postMessage) {
+      window.TurnstileChannel.postMessage(msg);
+    }
+  }
+  function render() {
+    if (window.turnstile && typeof window.turnstile.render === 'function') {
+      window.turnstile.render('#turnstile-widget', {
+        sitekey: sitekey,
+        callback: function (token) { send(token); },
+        'error-callback': function () { send('error'); },
+        'expired-callback': function () { send('expired'); },
+        'timeout-callback': function () { send('expired'); }
+      });
+      return;
+    }
+    attempts++;
+    if (attempts > 100) { send('error'); return; }
+    setTimeout(render, 150);
+  }
+  render();
+})();
+</script>
+</body>
+</html>
+''';
+  }
+
+  Future<void> _refreshCaptcha() async {
+    if (_captchaType == 'turnstile') {
+      if (mounted) {
+        setState(() {
+          _turnstileToken = null;
+          _turnstileLoading = true;
+          _turnstileError = false;
+        });
+      }
+      _initTurnstile();
+      return;
+    }
+    if (_captchaType == 'gif') {
+      _captcha.clear();
+      await _loadCaptcha();
     }
   }
 
@@ -52,26 +216,131 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       setState(() => _error = '请输入用户名和密码');
       return;
     }
+    if (_needCaptcha && _captchaType == 'turnstile' &&
+        (_turnstileToken == null || _turnstileToken!.isEmpty)) {
+      setState(() => _error = '请先完成人机验证');
+      return;
+    }
+    if (_needCaptcha && _captchaType == 'gif' && _captcha.text.trim().isEmpty) {
+      setState(() => _error = '请输入验证码');
+      return;
+    }
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await ref
-          .read(authStateProvider.notifier)
-          .login(username, password, _captcha.text.trim());
+      await ref.read(authStateProvider.notifier).login(
+            username,
+            password,
+            captchaCode: _captchaType == 'gif' ? _captcha.text.trim() : null,
+            turnstileToken: _captchaType == 'turnstile' ? _turnstileToken : null,
+          );
       // 路由监听 loggedIn 自动跳转，这里无需手动 navigator。
     } on ApiException catch (e) {
       setState(() {
         _error = e.message;
       });
-      _loadCaptcha();
+      _refreshCaptcha();
     } catch (_) {
       setState(() => _error = '网络请求失败');
-      _loadCaptcha();
+      _refreshCaptcha();
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  Widget _buildCaptchaSection(BuildContext context) {
+    if (_captchaType == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (!_needCaptcha) {
+      return const SizedBox.shrink();
+    }
+    if (_captchaType == 'turnstile') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 8),
+          Container(
+            height: 78,
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey),
+              borderRadius: BorderRadius.circular(8),
+              color: Colors.white,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: _turnstileError
+                ? Center(
+                    child: TextButton(
+                      onPressed: _refreshCaptcha,
+                      child: const Text('人机验证加载失败，点击重试'),
+                    ),
+                  )
+                : _turnstileController == null
+                    ? const Center(child: Text('正在加载人机验证...'))
+                    : WebViewWidget(controller: _turnstileController!),
+          ),
+          const SizedBox(height: 4),
+          Center(
+            child: Text(
+              _turnstileToken != null && _turnstileToken!.isNotEmpty
+                  ? '人机验证已完成'
+                  : (_turnstileLoading ? '正在加载人机验证...' : '请完成上方人机验证'),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ),
+        ],
+      );
+    }
+    // GIF 验证码
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        TextField(
+          controller: _captcha,
+          decoration: const InputDecoration(
+            labelText: '验证码',
+            prefixIcon: Icon(Icons.shield_outlined),
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // 验证码图片独占一行，放大显示，点击刷新。
+        Center(
+          child: GestureDetector(
+            onTap: _loadCaptcha,
+            child: Container(
+              height: 64,
+              width: 220,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.grey),
+                borderRadius: BorderRadius.circular(8),
+                color: Colors.grey[100],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: _captchaBytes == null
+                  ? const Center(child: Text('点击加载验证码'))
+                  : Image.memory(
+                      Uint8List.fromList(_captchaBytes!),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) =>
+                          const Center(child: Text('加载失败，点击重试')),
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Center(
+          child: Text('点击图片刷新验证码',
+              style: TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+      ],
+    );
   }
 
   @override
@@ -127,45 +396,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _submit(),
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _captcha,
-                decoration: const InputDecoration(
-                  labelText: '验证码',
-                  prefixIcon: Icon(Icons.shield_outlined),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // 验证码图片独占一行，放大显示，点击刷新。
-              Center(
-                child: GestureDetector(
-                  onTap: _loadCaptcha,
-                  child: Container(
-                    height: 64,
-                    width: 220,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey),
-                      borderRadius: BorderRadius.circular(8),
-                      color: Colors.grey[100],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: _captchaBytes == null
-                        ? const Center(child: Text('点击加载验证码'))
-                        : Image.memory(
-                            Uint8List.fromList(_captchaBytes!),
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, _, _) =>
-                                const Center(child: Text('加载失败，点击重试')),
-                          ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Center(
-                child: Text('点击图片刷新验证码',
-                    style: TextStyle(fontSize: 12, color: Colors.grey)),
-              ),
+              _buildCaptchaSection(context),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(_error!, style: TextStyle(color: Colors.red[700])),
