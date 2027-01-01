@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_file/open_file.dart';
 
 import '../state/auth_state.dart';
+import '../state/proxy_state.dart';
 import '../state/theme_state.dart';
 import '../state/updater.dart';
+import 'proxy_page.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({super.key});
@@ -21,6 +23,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ThemeMode.dark => '暗色',
         _ => '跟随系统',
       };
+
+  String _proxySubtitle(ProxyConfig proxy) {
+    if (!proxy.enabled) return '仅用于检查更新与下载更新包';
+    if (!proxy.isConfigured) return '已开启，请点击配置代理服务器';
+    return '已开启 · ${proxy.kind.label} ${proxy.address}';
+  }
 
   Future<void> _pickThemeMode(WidgetRef ref) async {
     final current = ref.read(themeModeProvider);
@@ -184,6 +192,19 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 appChannel == 'preview' ? '当前通道：测试版（Preview）' : '当前通道：正式版'),
             trailing: const Icon(Icons.chevron_right),
             onTap: _checkUpdate,
+          ),
+          ListTile(
+            leading: const Icon(Icons.route),
+            title: const Text('Proxy 模式'),
+            subtitle: Text(_proxySubtitle(ref.watch(proxyConfigProvider))),
+            trailing: Switch(
+              value: ref.watch(proxyConfigProvider).enabled,
+              onChanged: (value) =>
+                  ref.read(proxyConfigProvider.notifier).setEnabled(value),
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProxyConfigPage()),
+            ),
           ),
           ListTile(
             leading: const Icon(Icons.brightness_6_outlined),

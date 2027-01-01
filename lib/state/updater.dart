@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:socks5_proxy/socks_client.dart';
+
+import 'proxy_state.dart';
 
 /// GitHub 仓库（与 remote 一致）。
 const gitRepo = 'tobycroft/flutter_aoss_admin';
@@ -30,10 +34,27 @@ class UpdateInfo {
   });
 }
 
+/// Proxy 模式已开启但未配置完整时抛出，message 直接用于界面提示。
+class ProxyConfigException implements Exception {
+  ProxyConfigException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class Updater {
-  Updater(this._dio);
+  Updater(this._dio, this._proxy);
 
   final Dio _dio;
+  final ProxyConfig _proxy;
+
+  void _ensureProxyReady() {
+    if (_proxy.enabled && !_proxy.isConfigured) {
+      throw ProxyConfigException('Proxy 模式已开启，请先在「我的 → Proxy 模式」中配置代理服务器');
+    }
+  }
 
   /// 读取当前安装的 build number。
   Future<int> currentBuild() async {
@@ -45,6 +66,7 @@ class Updater {
   /// 正式版只查 `/releases/latest`（GitHub 自动忽略预发布）；
   /// 测试版从 `/releases` 里取最新一条 prerelease。
   Future<UpdateInfo> check() async {
+    _ensureProxyReady();
     final current = await currentBuild();
     Map<String, dynamic>? release;
     if (appChannel == 'preview') {
@@ -105,6 +127,7 @@ class Updater {
 
   /// 下载 APK 到临时目录，返回文件。
   Future<File> downloadApk(String url, void Function(int, int) onProgress) async {
+    _ensureProxyReady();
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/aoss_admin_update.apk');
     await _dio.download(
@@ -120,12 +143,64 @@ class Updater {
 }
 
 final updaterProvider = Provider<Updater>((ref) {
+  final proxy = ref.watch(proxyConfigProvider);
   final dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 15),
     receiveTimeout: const Duration(minutes: 5),
   ));
-  return Updater(dio);
+  if (proxy.isActive) {
+    dio.httpClientAdapter = _buildUpdateProxyAdapter(proxy);
+  }
+  return Updater(dio, proxy);
 });
+
+/// 更新器专用代理适配器：只影响检查更新与下载更新包。
+HttpClientAdapter _buildUpdateProxyAdapter(ProxyConfig proxy) {
+  return IOHttpClientAdapter(
+    createHttpClient: () {
+      final client = HttpClient();
+      if (proxy.kind == ProxyKind.http) {
+        final host =
+            proxy.host.contains(':') ? '[${proxy.host}]' : proxy.host;
+        client.findProxy = (uri) => 'PROXY $host:${proxy.port}';
+      } else {
+        // SOCKS5 通过 connectionFactory 自行完成握手后再交给 HttpClient，
+        // 因此关闭 findProxy 的 HTTP 代理逻辑。
+        client.findProxy = (uri) => 'DIRECT';
+        client.connectionFactory = (uri, _, _) async {
+          final future = _connectViaSocks5(proxy, uri);
+          return ConnectionTask.fromSocket(
+            future,
+            () => _closeQuietly(future),
+          );
+        };
+      }
+      return client;
+    },
+  );
+}
+
+Future<Socket> _connectViaSocks5(ProxyConfig proxy, Uri uri) async {
+  final hosts = await InternetAddress.lookup(proxy.host.trim());
+  if (hosts.isEmpty) {
+    throw SocketException('无法解析代理服务器地址：${proxy.host}');
+  }
+  final targetPort =
+      uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
+  final socks = await SocksTCPClient.connect(
+    [ProxySettings(hosts.first, proxy.port)],
+    InternetAddress(uri.host, type: InternetAddressType.unix),
+    targetPort,
+  );
+  if (uri.scheme == 'https') {
+    return socks.secure(uri.host);
+  }
+  return socks;
+}
+
+void _closeQuietly(Future<Socket> socket) {
+  socket.then((s) => s.destroy(), onError: (_) {}).ignore();
+}
 
 final currentVersionProvider = FutureProvider<String>((ref) async {
   final info = await PackageInfo.fromPlatform();
