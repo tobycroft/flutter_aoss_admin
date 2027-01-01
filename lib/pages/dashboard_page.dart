@@ -103,7 +103,7 @@ class _HeaderCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$name，欢迎使用 AOSS 安全管理面板',
+              '$name，欢迎使用 AOSS 控制台',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 6),

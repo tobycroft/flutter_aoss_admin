@@ -6,7 +6,7 @@
     <!-- 自更新：允许本应用请求安装 APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
-        android:label="aoss_admin"
+        android:label="AOSS 控制台"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher">

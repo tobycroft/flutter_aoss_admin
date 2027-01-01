@@ -65,7 +65,7 @@ class _AossAdminAppState extends ConsumerState<AossAdminApp> {
       useMaterial3: true,
     );
     return MaterialApp.router(
-      title: 'AossTGW 控制台',
+      title: 'AOSS 控制台',
       debugShowCheckedModeBanner: false,
       theme: light,
       darkTheme: dark,
