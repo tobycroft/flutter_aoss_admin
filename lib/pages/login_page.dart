@@ -33,6 +33,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   bool _turnstileLoading = true;
   bool _turnstileError = false;
   WebViewController? _turnstileController;
+  int _turnstileRetries = 0;
+
+  // 人机验证脚本（challenges.cloudflare.com）在部分网络下会偶发加载失败，
+  // 自动重试几次，仍失败再提示用户手动点击重试。
+  static const _maxTurnstileRetries = 2;
 
   @override
   void initState() {
@@ -67,6 +72,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           _turnstileError = false;
           _captchaBytes = null;
           _error = null;
+          _turnstileRetries = 0;
         });
         _initTurnstile();
       } else {
@@ -122,10 +128,33 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         onMessageReceived: (message) {
           if (!mounted) return;
           final raw = message.message;
-          if (raw == 'error' || raw == 'expired') {
+          if (raw == 'ready') {
+            if (_turnstileToken == null) {
+              setState(() => _turnstileLoading = false);
+            }
+            return;
+          }
+          if (raw == 'error' ||
+              raw == 'expired' ||
+              raw == 'script_error' ||
+              raw == 'load_timeout') {
+            final isLoadFailure = raw == 'script_error' || raw == 'load_timeout';
+            if (isLoadFailure && _turnstileRetries < _maxTurnstileRetries) {
+              _turnstileRetries++;
+              setState(() {
+                _turnstileToken = null;
+                _turnstileLoading = true;
+                _turnstileError = false;
+                _turnstileController = null;
+              });
+              Future<void>.delayed(const Duration(milliseconds: 800), () {
+                if (mounted && _captchaType == 'turnstile') _initTurnstile();
+              });
+              return;
+            }
             setState(() {
               _turnstileToken = null;
-              _turnstileError = raw == 'error';
+              _turnstileError = raw == 'error' || isLoadFailure;
               _turnstileLoading = false;
             });
             return;
@@ -151,7 +180,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <style>
 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
 #turnstile-widget { display: flex; justify-content: center; min-height: 65px; }
@@ -163,24 +191,37 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
 (function () {
   var sitekey = ${jsonEncode(siteKey)};
   var attempts = 0;
+  var failed = false;
   function send(msg) {
     if (window.TurnstileChannel && window.TurnstileChannel.postMessage) {
       window.TurnstileChannel.postMessage(msg);
     }
   }
+  function fail(msg) {
+    if (failed) return;
+    failed = true;
+    send(msg);
+  }
+  var script = document.createElement('script');
+  script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+  script.async = true;
+  script.onerror = function () { fail('script_error'); };
+  document.head.appendChild(script);
   function render() {
+    if (failed) return;
     if (window.turnstile && typeof window.turnstile.render === 'function') {
       window.turnstile.render('#turnstile-widget', {
         sitekey: sitekey,
         callback: function (token) { send(token); },
-        'error-callback': function () { send('error'); },
+        'error-callback': function () { fail('error'); },
         'expired-callback': function () { send('expired'); },
         'timeout-callback': function () { send('expired'); }
       });
+      send('ready');
       return;
     }
     attempts++;
-    if (attempts > 100) { send('error'); return; }
+    if (attempts > 100) { fail('load_timeout'); return; }
     setTimeout(render, 150);
   }
   render();
@@ -198,6 +239,8 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
           _turnstileToken = null;
           _turnstileLoading = true;
           _turnstileError = false;
+          _turnstileRetries = 0;
+          _turnstileController = null;
         });
       }
       _initTurnstile();
@@ -265,14 +308,8 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 8),
-          Container(
-            height: 78,
-            decoration: BoxDecoration(
-              border: Border.all(color: Colors.grey),
-              borderRadius: BorderRadius.circular(8),
-              color: Colors.white,
-            ),
-            clipBehavior: Clip.antiAlias,
+          SizedBox(
+            height: 70,
             child: _turnstileError
                 ? Center(
                     child: TextButton(
