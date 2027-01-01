@@ -124,6 +124,27 @@ class ApiClient {
     return _wrap<T>(() => _dio.post<dynamic>(path, data: body ?? const {}));
   }
 
+  /// 长耗时请求（DNS 同步 / AI 对话 / 备份恢复），单独放宽接收超时。
+  Future<T> postSlow<T>(String path, [Map<String, dynamic>? body]) async {
+    return _wrap<T>(() => _dio.post<dynamic>(
+          path,
+          data: body ?? const {},
+          options: Options(
+            receiveTimeout: const Duration(minutes: 10),
+            sendTimeout: const Duration(minutes: 2),
+          ),
+        ));
+  }
+
+  /// JSON 请求体：后端部分接口（如冷热丢失文件批量删除）要求 ShouldBindJSON。
+  Future<T> postJson<T>(String path, [Map<String, dynamic>? body]) async {
+    return _wrap<T>(() => _dio.post<dynamic>(
+          path,
+          data: body ?? const {},
+          options: Options(contentType: Headers.jsonContentType),
+        ));
+  }
+
   Future<T> _wrap<T>(Future<Response<dynamic>> Function() send) async {
     try {
       final resp = await send();
@@ -144,10 +165,45 @@ class ApiClient {
           throw ApiException(raw['echo']?.toString() ?? '请求失败（$code）',
               code: code, status: resp.statusCode ?? 0);
         }
-        return raw['data'] as T;
+        final data = raw['data'];
+        // 会话失效时服务端对 GET 请求会 302 到 /admin/login，Dio 跟随重定向后
+        // 可能拿到登录入口 JSON（{login_api: ...}）且 code 为 0，需要单独识别。
+        if (data is Map && data.containsKey('login_api')) {
+          await clearToken();
+          _ref.read(authStateProvider.notifier).forceLogout();
+          throw ApiException('登录已失效，请重新登录', code: -1, status: 401);
+        }
+        return data as T;
+      }
+      // 未携带有效会话访问接口时服务端会 302 到登录页，Dio 跟随重定向后
+      // 拿到的是 HTML 页面，这里同样按会话失效处理。
+      final finalPath = resp.realUri.path;
+      if (finalPath == '/admin/login' || finalPath == '/admin/login/') {
+        await clearToken();
+        _ref.read(authStateProvider.notifier).forceLogout();
+        throw ApiException('登录已失效，请重新登录', code: -1, status: 401);
       }
       throw ApiException('服务端返回了无法识别的数据', status: resp.statusCode ?? 0);
     } on DioException catch (e) {
+      // 后端错误以非 2xx 状态码返回时，Dio 会抛 DioException，但响应体里
+      // 仍带有业务 JSON（{code, echo}），优先使用其中的提示信息。
+      final resp = e.response;
+      final raw = resp?.data;
+      if (raw is Map) {
+        final body = Map<String, dynamic>.from(raw);
+        final rawCode = body['code'];
+        final code = rawCode is int ? rawCode : int.tryParse('$rawCode');
+        final message = body['echo']?.toString();
+        final isLoginSubmit = e.requestOptions.path.endsWith('/admin/login/index');
+        if ((code == -1 || code == 401) && !isLoginSubmit) {
+          await clearToken();
+          _ref.read(authStateProvider.notifier).forceLogout();
+        }
+        if (message != null && message.isNotEmpty) {
+          throw ApiException(message,
+              code: code ?? 0, status: resp?.statusCode ?? 0);
+        }
+      }
       if (e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.receiveTimeout) {
         throw ApiException('请求超时，请稍后重试');

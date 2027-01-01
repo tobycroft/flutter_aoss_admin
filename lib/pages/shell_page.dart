@@ -6,6 +6,7 @@ import '../state/auth_state.dart';
 import 'dashboard_page.dart';
 import 'buckets_page.dart';
 import 'cold_storage_page.dart';
+import 'dns_page.dart';
 import 'logs_page.dart';
 import 'profile_page.dart';
 
@@ -24,6 +25,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     BucketsPage(),
     ColdStoragePage(),
     LogsPage(),
+    DnsPage(),
     ProfilePage(),
   ];
 
@@ -32,6 +34,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: '存储'),
     NavigationDestination(icon: Icon(Icons.ac_unit_outlined), selectedIcon: Icon(Icons.ac_unit), label: '冷热'),
     NavigationDestination(icon: Icon(Icons.list_alt_outlined), selectedIcon: Icon(Icons.list_alt), label: '日志'),
+    NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns), label: 'DNS'),
     NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '我的'),
   ];
 
