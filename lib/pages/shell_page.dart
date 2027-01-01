@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../state/auth_state.dart';
 import 'dashboard_page.dart';
 import 'buckets_page.dart';
+import 'cold_queue_page.dart';
 import 'cold_storage_page.dart';
 import 'dns_page.dart';
 import 'logs_page.dart';
@@ -22,6 +23,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   static const _pages = [
     DashboardPage(),
+    ColdQueuePage(),
     BucketsPage(),
     ColdStoragePage(),
     LogsPage(),
@@ -31,6 +33,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   static const _destinations = [
     NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: '概览'),
+    NavigationDestination(icon: Icon(Icons.swap_vert_outlined), selectedIcon: Icon(Icons.swap_vert), label: '队列'),
     NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: '存储'),
     NavigationDestination(icon: Icon(Icons.ac_unit_outlined), selectedIcon: Icon(Icons.ac_unit), label: '冷热'),
     NavigationDestination(icon: Icon(Icons.list_alt_outlined), selectedIcon: Icon(Icons.list_alt), label: '日志'),
