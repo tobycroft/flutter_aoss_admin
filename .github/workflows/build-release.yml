@@ -5,6 +5,17 @@ on:
     branches:
       - main
       - preview
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: '版本策略：patch(+0.0.1) / feature(+0.1.0) / none(复制当前版本，正式版复用 preview 时使用)'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - feature
+          - none
 
 permissions:
   contents: write
@@ -31,17 +42,69 @@ jobs:
       - name: Resolve release
         id: release
         run: |
+          set -euo pipefail
           RAW=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
-          VERSION_NAME="${RAW%+*}"
+          VERSION_NAME="${RAW%%+*}"
           BUILD="${RAW##*+}"
+          # 兼容 pubspec 中可能带预发布后缀的情况，只对 X.Y.Z 做递增。
+          CORE="${VERSION_NAME%%-*}"
+          if ! [[ "$CORE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "pubspec.yaml 版本格式无法解析: ${RAW}" >&2
+            exit 1
+          fi
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+
+          MODE="patch"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            MODE="${{ inputs.bump }}"
+          else
+            COMMIT_MSG=$(git log -1 --pretty=%B)
+            if grep -qi '\[feature\]' <<< "$COMMIT_MSG"; then
+              MODE="feature"
+            elif grep -qi '\[release\]' <<< "$COMMIT_MSG"; then
+              MODE="none"
+            fi
+          fi
+
+          case "$MODE" in
+            patch)
+              # 每次打包：补丁版本 +0.0.1，同时保证 Android build number 单调递增。
+              PATCH=$((PATCH + 1))
+              BUILD=$((BUILD + 1))
+              ;;
+            feature)
+              # 新功能包：次版本 +0.1.0。
+              MINOR=$((MINOR + 1))
+              PATCH=0
+              BUILD=$((BUILD + 1))
+              ;;
+            none)
+              # 复制当前版本（一般用于将 preview 版本原样重打包为正式版）。
+              ;;
+            *)
+              echo "未知 bump 策略: $MODE" >&2
+              exit 1
+              ;;
+          esac
+
+          NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          if [[ "$MODE" != "none" ]]; then
+            sed -i -E "s/^version:[[:space:]]*.*/version: ${NEXT_VERSION}+${BUILD}/" pubspec.yaml
+          fi
+
+          # 打包版本与发布 tag 必须完全一致：
+          # stable: build-name=X.Y.Z, build-number=N, tag=vX.Y.Z+N
+          # preview: build-name=X.Y.Z-preview, build-number=N, tag=vX.Y.Z-preview+N
           CHANNEL="stable"
           if [[ "${GITHUB_REF_NAME}" == "preview" ]]; then
             CHANNEL="preview"
-            APP_VERSION_NAME="${VERSION_NAME}-preview"
-            TAG="v${VERSION_NAME}-preview+${BUILD}"
+          fi
+          if [[ "$CHANNEL" == "preview" ]]; then
+            APP_VERSION_NAME="${NEXT_VERSION}-preview"
+            TAG="v${NEXT_VERSION}-preview+${BUILD}"
           else
-            APP_VERSION_NAME="${VERSION_NAME}"
-            TAG="v${VERSION_NAME}+${BUILD}"
+            APP_VERSION_NAME="${NEXT_VERSION}"
+            TAG="v${NEXT_VERSION}+${BUILD}"
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             EXISTS="true"
@@ -49,13 +112,15 @@ jobs:
             EXISTS="false"
           fi
           {
+            echo "mode=${MODE}"
             echo "channel=${CHANNEL}"
+            echo "version_name=${NEXT_VERSION}"
             echo "app_version_name=${APP_VERSION_NAME}"
             echo "build=${BUILD}"
             echo "tag=${TAG}"
             echo "exists=${EXISTS}"
           } >> "$GITHUB_OUTPUT"
-          echo "通道=${CHANNEL} 版本=${APP_VERSION_NAME}+${BUILD} tag=${TAG} exists=${EXISTS}"
+          echo "策略=${MODE} 通道=${CHANNEL} 打包版本=${APP_VERSION_NAME}+${BUILD} tag=${TAG} exists=${EXISTS}"
 
       - name: Install dependencies
         run: flutter pub get
@@ -65,10 +130,28 @@ jobs:
 
       - name: Build release APK
         run: |
+          set -euo pipefail
           flutter build apk --release \
             --build-name=${{ steps.release.outputs.app_version_name }} \
             --build-number=${{ steps.release.outputs.build }} \
             --dart-define=APP_CHANNEL=${{ steps.release.outputs.channel }}
+
+      - name: Commit version bump
+        if: steps.release.outputs.mode != 'none' && steps.release.outputs.exists == 'false'
+        env:
+          VERSION_NAME: ${{ steps.release.outputs.version_name }}
+          BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pubspec.yaml
+          if git diff --cached --quiet; then
+            echo "pubspec.yaml 无版本变化，跳过版本提交。"
+          else
+            git commit -m "chore(release): 版本升级至 ${VERSION_NAME}+${BUILD} [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
       - name: Rename artifact
         if: steps.release.outputs.exists == 'false'
