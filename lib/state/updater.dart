@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socks5_proxy/socks_client.dart';
 
 import 'proxy_state.dart';
@@ -206,3 +208,71 @@ final currentVersionProvider = FutureProvider<String>((ref) async {
   final info = await PackageInfo.fromPlatform();
   return '${info.version}+${info.buildNumber}';
 });
+
+const _autoCheckDelay = Duration(seconds: 3);
+const _autoCheckInterval = Duration(hours: 6);
+const _lastAutoCheckKey = 'aoss_update_last_auto_check_ms';
+const _skippedBuildKey = 'aoss_update_skipped_build';
+
+@immutable
+class AutoUpdateState {
+  const AutoUpdateState({this.info, this.showDialog = false});
+
+  final UpdateInfo? info;
+  final bool showDialog;
+}
+
+/// 启动后自动检查更新：6 小时内不重复请求，失败静默，用户仍可在「我的」手动检查。
+final autoUpdateProvider =
+    NotifierProvider<AutoUpdateNotifier, AutoUpdateState>(AutoUpdateNotifier.new);
+
+class AutoUpdateNotifier extends Notifier<AutoUpdateState> {
+  Timer? _scheduleTimer;
+
+  @override
+  AutoUpdateState build() => const AutoUpdateState();
+
+  /// 延迟启动自动检查；ProviderScope 销毁时取消定时器。
+  void schedule() {
+    _scheduleTimer?.cancel();
+    _scheduleTimer = Timer(_autoCheckDelay, () {
+      _scheduleTimer = null;
+      check();
+    });
+    ref.onDispose(() => _scheduleTimer?.cancel());
+  }
+
+  Future<void> check() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final last = prefs.getInt(_lastAutoCheckKey) ?? 0;
+      if (now - last < _autoCheckInterval.inMilliseconds) return;
+      await prefs.setInt(_lastAutoCheckKey, now);
+
+      // 代理模式开启但未配置完整时静默跳过，避免启动即弹配置错误。
+      final proxy = ref.read(proxyConfigProvider);
+      if (proxy.enabled && !proxy.isConfigured) return;
+
+      final info = await ref.read(updaterProvider).check();
+      final skipped = prefs.getInt(_skippedBuildKey) ?? 0;
+      if (info.hasUpdate && info.latestBuild > skipped) {
+        state = AutoUpdateState(info: info, showDialog: true);
+      }
+    } catch (_) {
+      // 自动检查失败不打扰用户。
+    }
+  }
+
+  Future<void> dismiss({bool skip = false}) async {
+    if (skip && state.info != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_skippedBuildKey, state.info!.latestBuild);
+      } catch (_) {
+        // 忽略本地存储失败。
+      }
+    }
+    state = const AutoUpdateState();
+  }
+}

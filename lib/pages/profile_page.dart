@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:open_file/open_file.dart';
 
 import '../state/auth_state.dart';
 import '../state/proxy_state.dart';
 import '../state/theme_state.dart';
 import '../state/updater.dart';
+import '../widgets/update_dialog.dart';
 import 'proxy_page.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -16,8 +16,6 @@ class ProfilePage extends ConsumerStatefulWidget {
 }
 
 class _ProfilePageState extends ConsumerState<ProfilePage> {
-  double _progress = 0;
-
   String _themeLabel(ThemeMode mode) => switch (mode) {
         ThemeMode.light => '亮色',
         ThemeMode.dark => '暗色',
@@ -80,72 +78,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             .showSnackBar(const SnackBar(content: Text('已是最新版本')));
         return;
       }
-      final yes = await showDialog<bool>(
-        context: context,
-        builder: (_) => AlertDialog(
-          title: Text('发现新版本 ${info.latestVersion}'),
-          content: SingleChildScrollView(
-            child: Text(info.releaseNotes.isEmpty
-                ? '点击确定下载并安装。'
-                : info.releaseNotes),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('稍后')),
-            FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('立即更新')),
-          ],
-        ),
-      );
-      if (yes != true || !mounted) return;
-      await _downloadAndInstall(updater, info.apkUrl);
+      await showUpdateDialog(context: context, info: info, updater: updater);
     } catch (e) {
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('检查更新失败：$e')));
-      }
-    }
-  }
-
-  Future<void> _downloadAndInstall(Updater updater, String url) async {
-    setState(() => _progress = 0);
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => StatefulBuilder(
-        builder: (_, setS) => AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('正在下载更新包…'),
-              const SizedBox(height: 16),
-              LinearProgressIndicator(value: _progress <= 0 ? null : _progress),
-              const SizedBox(height: 8),
-              Text('${(_progress * 100).toStringAsFixed(0)}%'),
-            ],
-          ),
-        ),
-      ),
-    );
-    try {
-      final file = await updater.downloadApk(url, (rec, total) {
-        if (mounted) setState(() => _progress = total > 0 ? rec / total : 0);
-      });
-      if (mounted) Navigator.pop(context);
-      final result = await OpenFile.open(file.path,
-          type: 'application/vnd.android.package-archive');
-      if (result.type != ResultType.done && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('无法调起安装器：${result.message}')));
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('下载失败：$e')));
       }
     }
   }
@@ -188,8 +126,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('检查更新'),
-            subtitle: Text(
-                appChannel == 'preview' ? '当前通道：测试版（Preview）' : '当前通道：正式版'),
+            subtitle: Text(appChannel == 'preview'
+                ? '自动检查已开启 · 测试版通道'
+                : '自动检查已开启 · 正式版通道'),
             trailing: const Icon(Icons.chevron_right),
             onTap: _checkUpdate,
           ),
