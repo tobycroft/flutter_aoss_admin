@@ -1,27 +1,24 @@
 name: Build & Release APK
 
-# 版本规则：
-# 1. 每次打包：版本号补丁位 +0.0.1（X.Y.Z -> X.Y.(Z+1)），build number 同步 +1；
-# 2. feature 包（commit 带 [feature] 或手动 dispatch 选 feature）：次版本 +0.1.0（X.(Y+1).0）；
-# 3. 正式版复制 preview 版本重打包：commit 带 [release] 或手动 dispatch 选 none，
-#    不递增语义版本号，直接复用当前全渠道最大版本（即最新 preview 版本）；
-# 4. 打包使用的 versionName + buildNumber 必须与 GitHub Release tag 完全一致：
-#    preview: versionName=X.Y.Z-preview, tag=vX.Y.Z-preview+N
-#    stable : versionName=X.Y.Z,         tag=vX.Y.Z+N
-#    同时把版本写回 pubspec.yaml 并提交，保证源码版本、APK 版本、Release 版本统一。
+# 版本规则（单分支 main / 仅正式版）：
+# 1. 每次打包：补丁位 +0.0.1（X.Y.Z -> X.Y.(Z+1)），build number 全局 +1；
+# 2. feature 包（commit 带 [feature] 或手动 dispatch 选 feature）：次版本 +0.1.0；
+# 3. 特殊重打包（commit 带 [release] 或手动 dispatch 选 none）：不递增，复用全渠道最大版本；
+# 4. 打包使用的 versionName + buildNumber 必须与 Release tag 完全一致：
+#    versionName=X.Y.Z，tag=vX.Y.Z+N；同时写回 pubspec.yaml 并提交，
+#    保证源码版本、APK 版本、Release 版本三者统一。
 
 on:
   push:
     branches:
       - main
-      - preview
     paths-ignore:
       - '**.md'
       - '.github/workflows/build-release.yml'
   workflow_dispatch:
     inputs:
       bump:
-        description: '版本策略：auto(预览默认+0.0.1，main 手动触发默认复制当前版本) / patch / feature / none'
+        description: '版本策略：auto(普通打包+0.0.1，按提交标记识别 feature/release) / patch / feature / none'
         required: true
         default: 'auto'
         type: choice
@@ -55,8 +52,6 @@ jobs:
 
       - name: Resolve release
         id: release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           RAW=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
@@ -67,30 +62,14 @@ jobs:
             exit 1
           fi
 
-          branch_pubspec() {
-            local ref="$1"
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/pubspec.yaml?ref=$ref" \
-              | jq -r '.content // empty' \
-              | base64 -d 2>/dev/null \
-              | grep -E '^version:[[:space:]]*' | head -n1 \
-              | sed -E 's/^version:[[:space:]]*//' | tr -d '\r' || true
-          }
-
-          # 基线聚合当前分支、main/preview 两分支 pubspec 与全部远端 tag，
-          # 避免跨分支分叉导致版本号回退或重复。
+          # 汇总当前 pubspec 与全部已发布 tag，取最大版本号与最大 build number，
+          # 避免版本回退或重复。
           VERSIONS_FILE="$RUNNER_TEMP/versions.txt"
           BUILDS_FILE="$RUNNER_TEMP/builds.txt"
           : > "$VERSIONS_FILE"
           : > "$BUILDS_FILE"
           echo "$CURRENT_VERSION" >> "$VERSIONS_FILE"
           echo "$CURRENT_BUILD" >> "$BUILDS_FILE"
-          for REF in main preview; do
-            BRANCH_RAW=$(branch_pubspec "$REF")
-            [ -z "$BRANCH_RAW" ] && continue
-            echo "${BRANCH_RAW%%+*}" >> "$VERSIONS_FILE"
-            echo "${BRANCH_RAW##*+}" >> "$BUILDS_FILE"
-          done
           while IFS= read -r TAG_NAME; do
             if [[ "$TAG_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-preview)?\+([0-9]+)$ ]]; then
               echo "${BASH_REMATCH[1]}" >> "$VERSIONS_FILE"
@@ -106,11 +85,6 @@ jobs:
           fi
           IFS='.' read -r MAJOR MINOR PATCH <<< "$MAX_VERSION"
 
-          CHANNEL="stable"
-          if [[ "${GITHUB_REF_NAME}" == "preview" ]]; then
-            CHANNEL="preview"
-          fi
-
           MODE="auto"
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             MODE="${{ inputs.bump }}"
@@ -122,14 +96,8 @@ jobs:
               MODE="none"
             fi
           fi
-
           if [[ "$MODE" == "auto" ]]; then
-            if [[ "$CHANNEL" == "stable" && "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-              # 手动在 main 触发默认行为：复制当前最终版本重打包正式版。
-              MODE="none"
-            else
-              MODE="patch"
-            fi
+            MODE="patch"
           fi
 
           NEXT_VERSION="$MAX_VERSION"
@@ -147,7 +115,7 @@ jobs:
               NEXT_BUILD=$((MAX_BUILD + 1))
               ;;
             none)
-              # 复制当前最终版本（正式版复用 preview 版本时使用），版本号与 build 保持不变。
+              # 复用当前最大版本重新打包正式版（不递增）。
               ;;
             *)
               echo "未知 bump 策略: $MODE" >&2
@@ -164,11 +132,6 @@ jobs:
           fi
 
           APP_VERSION_NAME="${NEXT_VERSION}"
-          SUFFIX=""
-          if [[ "$CHANNEL" == "preview" ]]; then
-            SUFFIX="-preview"
-            APP_VERSION_NAME="${NEXT_VERSION}-preview"
-          fi
           TAG="v${APP_VERSION_NAME}+${NEXT_BUILD}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             EXISTS="true"
@@ -177,14 +140,13 @@ jobs:
           fi
           {
             echo "mode=${MODE}"
-            echo "channel=${CHANNEL}"
             echo "version_name=${NEXT_VERSION}"
             echo "app_version_name=${APP_VERSION_NAME}"
             echo "build=${NEXT_BUILD}"
             echo "tag=${TAG}"
             echo "exists=${EXISTS}"
           } >> "$GITHUB_OUTPUT"
-          echo "策略=${MODE} 通道=${CHANNEL} 打包版本=${APP_VERSION_NAME}+${NEXT_BUILD} tag=${TAG} exists=${EXISTS}"
+          echo "策略=${MODE} 打包版本=${APP_VERSION_NAME}+${NEXT_BUILD} tag=${TAG} exists=${EXISTS}"
 
       - name: Commit version bump
         if: steps.release.outputs.exists == 'false'
@@ -218,7 +180,7 @@ jobs:
           flutter build apk --release \
             --build-name=${{ steps.release.outputs.app_version_name }} \
             --build-number=${{ steps.release.outputs.build }} \
-            --dart-define=APP_CHANNEL=${{ steps.release.outputs.channel }}
+            --dart-define=APP_CHANNEL=stable
 
       - name: Rename artifact
         if: steps.release.outputs.exists == 'false'
@@ -238,7 +200,7 @@ jobs:
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           name: ${{ steps.release.outputs.tag }}
-          prerelease: ${{ steps.release.outputs.channel == 'preview' }}
+          prerelease: false
           generate_release_notes: true
           files: |
             aoss_admin_${{ steps.release.outputs.tag }}.apk
