@@ -1126,8 +1126,8 @@ class _RunTabState extends ConsumerState<_RunTab> {
   String get _mode => _force ? 'force' : 'manual';
   String get _title => _force ? '强行启动一轮（V3 文件）' : '手动启动主任务';
   String get _desc => _force
-      ? '额外忽略桶级开关与判冷天数，按创建时间升序（最老优先）挑选 V3 热文件，不处理 V1/V2 历史数据；仍受磁盘水位、队列积压、单文件上限与逐文件 MD5 校验保护，单次最多 10000 个。'
-      : '绕过全局开关与检查窗口，仅本次按指定数量扫描并搬迁；仍受磁盘水位、队列积压与单文件上限保护，跑完自动恢复自动模式。';
+      ? '额外忽略桶级开关与判冷天数，按创建时间升序（最老优先）挑选 V3 热文件，不处理 V1/V2 历史数据；队列已有积压任务时优先直接启动执行，剩余数量再挑选新候选入队；仍受磁盘水位、单文件上限与逐文件 MD5 校验保护，单次最多 10000 个。'
+      : '绕过全局开关与检查窗口，仅本次按指定数量执行；队列已有积压任务时优先直接启动执行，剩余数量再扫描入队；仍受磁盘水位与单文件上限保护，跑完自动恢复自动模式。';
 
   @override
   void initState() {
@@ -1236,11 +1236,20 @@ class _RunTabState extends ConsumerState<_RunTab> {
       final hold = flagOn(res['hold']);
       final enqueued = intOf(res['enqueued']) ?? 0;
       final quota = intOf(res['quota']) ?? 0;
+      final resumed = intOf(res['resumed']) ?? 0;
+      final queue = intOf(res['queue']) ?? 0;
       final reason = _str(res, 'reason');
-      if (hold || enqueued <= 0) {
+      if (hold || quota <= 0) {
         final prefix = _force ? '强行启动未开启' : '手动任务未开启';
         final fallback = _force ? '无符合条件的 V3 候选' : '无符合条件的候选';
         showSnack(context, '$prefix：${reason.isEmpty ? fallback : reason}', error: true);
+      } else if (resumed > 0) {
+        final prefix = _force ? '已强行启动' : '已手动启动';
+        final extra = enqueued > 0 ? '，另入队 $enqueued 个新文件' : '';
+        showSnack(
+          context,
+          '$prefix：立即执行队列中已积压的 $resumed 个任务$extra，本次最多搬迁 $quota 个（队列共 $queue 个）',
+        );
       } else {
         final msg = _force
             ? '已强行启动：入队 $enqueued 个 V3 文件，本次最多搬迁 $quota 个'
@@ -1409,19 +1418,28 @@ class _RunTabState extends ConsumerState<_RunTab> {
     final hasMore = preview['has_more'] == true;
     final hold = flagOn(preview['hold']);
     final reason = _str(preview, 'reason');
+    final resume = intOf(preview['resume']) ?? 0;
+    final queue = intOf(preview['queue']) ?? 0;
     final scheme = Theme.of(context).colorScheme;
     final showPager = pageSize < count || hasMore;
 
     return _SectionCard(
-      title: '本次预计执行',
+      title: resume > 0 ? '本次预计执行（优先队列中已有任务）' : '本次预计执行',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (resume > 0) ...[
+            Text(
+              '队列中已有 $queue 个待执行任务，本次将优先直接执行其中 $resume 个；下方为剩余数量可新入队的候选。',
+              style: TextStyle(fontSize: 12, color: scheme.primary),
+            ),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
               Expanded(
                 child: Text(
-                  '本次预计执行 $count 个文件，共 ${formatBytes(totalBytes)}'
+                  '${resume > 0 ? '剩余数量可新入队' : '本次预计执行'} $count 个文件，共 ${formatBytes(totalBytes)}'
                   '${pageSize < count ? ' · 第 $_previewPage 页' : ''}',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
@@ -1441,7 +1459,11 @@ class _RunTabState extends ConsumerState<_RunTab> {
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Center(
                 child: Text(
-                  _previewLoading ? '正在计算…' : '当前条件下没有会被执行的文件',
+                  _previewLoading
+                      ? '正在计算…'
+                      : (resume > 0
+                          ? '剩余数量没有可新入队的候选，将直接执行队列中已有任务'
+                          : '当前条件下没有会被执行的文件'),
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
               ),
