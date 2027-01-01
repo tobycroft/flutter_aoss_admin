@@ -1,9 +1,14 @@
 name: Build & Release APK
 
-# 双渠道共用一条持续递增的版本号（X.Y.Z，不带渠道后缀）：
-# - preview（测试版）：从全渠道已发布最大版本 +0.0.1（[feature] 提交 +0.1.0）；
-# - stable（正式版）：不额外递增，直接复用当前最终版本号（即最近一次测试版的版本）；
-# - build number（Android versionCode）与 tag 中的 +N 始终 +1，保证客户端更新判定单调增长。
+# 版本规则：
+# 1. 每次打包：版本号补丁位 +0.0.1（X.Y.Z -> X.Y.(Z+1)），build number 同步 +1；
+# 2. feature 包（commit 带 [feature] 或手动 dispatch 选 feature）：次版本 +0.1.0（X.(Y+1).0）；
+# 3. 正式版复制 preview 版本重打包：commit 带 [release] 或手动 dispatch 选 none，
+#    不递增语义版本号，直接复用当前全渠道最大版本（即最新 preview 版本）；
+# 4. 打包使用的 versionName + buildNumber 必须与 GitHub Release tag 完全一致：
+#    preview: versionName=X.Y.Z-preview, tag=vX.Y.Z-preview+N
+#    stable : versionName=X.Y.Z,         tag=vX.Y.Z+N
+#    同时把版本写回 pubspec.yaml 并提交，保证源码版本、APK 版本、Release 版本统一。
 
 on:
   push:
@@ -16,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: '版本策略：auto(测试版 +0.0.1 / 正式版复用最终版本) / patch / feature / none(不递增版本号)'
+        description: '版本策略：auto(预览默认+0.0.1，main 手动触发默认复制当前版本) / patch / feature / none'
         required: true
         default: 'auto'
         type: choice
@@ -73,7 +78,7 @@ jobs:
           }
 
           # 基线聚合当前分支、main/preview 两分支 pubspec 与全部远端 tag，
-          # 避免跨分支分叉导致"新 APP 版本号是老的"。
+          # 避免跨分支分叉导致版本号回退或重复。
           VERSIONS_FILE="$RUNNER_TEMP/versions.txt"
           BUILDS_FILE="$RUNNER_TEMP/builds.txt"
           : > "$VERSIONS_FILE"
@@ -117,43 +122,54 @@ jobs:
               MODE="none"
             fi
           fi
-          # 正式版不额外递增，复用当前最终版本号；patch/feature 仅对 preview 生效。
-          if [[ "$CHANNEL" == "stable" && "$MODE" != "none" ]]; then
-            MODE="none"
-          fi
+
           if [[ "$MODE" == "auto" ]]; then
-            MODE="patch"
+            if [[ "$CHANNEL" == "stable" && "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+              # 手动在 main 触发默认行为：复制当前最终版本重打包正式版。
+              MODE="none"
+            else
+              MODE="patch"
+            fi
           fi
 
           NEXT_VERSION="$MAX_VERSION"
+          NEXT_BUILD="$MAX_BUILD"
           case "$MODE" in
             patch)
               PATCH=$((PATCH + 1))
               NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+              NEXT_BUILD=$((MAX_BUILD + 1))
               ;;
             feature)
               MINOR=$((MINOR + 1))
               PATCH=0
               NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+              NEXT_BUILD=$((MAX_BUILD + 1))
               ;;
             none)
-              # 复用当前版本号（正式版 / 手动补打）。
+              # 复制当前最终版本（正式版复用 preview 版本时使用），版本号与 build 保持不变。
               ;;
             *)
               echo "未知 bump 策略: $MODE" >&2
               exit 1
               ;;
           esac
-          # build number 始终 +1：Android versionCode 与客户端自动更新判定单调递增。
-          NEXT_BUILD=$((MAX_BUILD + 1))
 
-          # 双渠道 versionName 统一为 X.Y.Z；tag 保留渠道标识与 +build。
+          # 写回 pubspec.yaml，保证源码版本、APK 版本、Release tag 三者一致。
+          sed -i -E "s/^version:[[:space:]]*.*/version: ${NEXT_VERSION}+${NEXT_BUILD}/" pubspec.yaml
+          PUBSPEC_VERSION=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          if [[ "$PUBSPEC_VERSION" != "${NEXT_VERSION}+${NEXT_BUILD}" ]]; then
+            echo "pubspec.yaml 版本写入失败: ${PUBSPEC_VERSION}" >&2
+            exit 1
+          fi
+
           APP_VERSION_NAME="${NEXT_VERSION}"
           SUFFIX=""
           if [[ "$CHANNEL" == "preview" ]]; then
             SUFFIX="-preview"
+            APP_VERSION_NAME="${NEXT_VERSION}-preview"
           fi
-          TAG="v${NEXT_VERSION}${SUFFIX}+${NEXT_BUILD}"
+          TAG="v${APP_VERSION_NAME}+${NEXT_BUILD}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             EXISTS="true"
           else
@@ -170,20 +186,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "策略=${MODE} 通道=${CHANNEL} 打包版本=${APP_VERSION_NAME}+${NEXT_BUILD} tag=${TAG} exists=${EXISTS}"
 
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Build release APK
-        run: |
-          set -euo pipefail
-          flutter build apk --release \
-            --build-name=${{ steps.release.outputs.app_version_name }} \
-            --build-number=${{ steps.release.outputs.build }} \
-            --dart-define=APP_CHANNEL=${{ steps.release.outputs.channel }}
-
       - name: Commit version bump
         if: steps.release.outputs.exists == 'false'
         env:
@@ -195,11 +197,28 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add pubspec.yaml
           if git diff --cached --quiet; then
-            echo "pubspec.yaml 无版本变化，跳过版本提交。"
+            echo "pubspec.yaml 版本已同步，无需提交。"
           else
-            git commit -m "chore(release): 同步版本 ${VERSION_NAME}+${BUILD} [skip ci]"
+            git commit -m "chore(release): 版本升级至 ${VERSION_NAME}+${BUILD} [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+
+      - name: Install dependencies
+        if: steps.release.outputs.exists == 'false'
+        run: flutter pub get
+
+      - name: Analyze
+        if: steps.release.outputs.exists == 'false'
+        run: flutter analyze
+
+      - name: Build release APK
+        if: steps.release.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+          flutter build apk --release \
+            --build-name=${{ steps.release.outputs.app_version_name }} \
+            --build-number=${{ steps.release.outputs.build }} \
+            --dart-define=APP_CHANNEL=${{ steps.release.outputs.channel }}
 
       - name: Rename artifact
         if: steps.release.outputs.exists == 'false'
@@ -226,4 +245,4 @@ jobs:
 
       - name: Skip release
         if: steps.release.outputs.exists == 'true'
-        run: echo "Tag ${{ steps.release.outputs.tag }} 已存在，版本号未变更，跳过发布。"
+        run: echo "Tag ${{ steps.release.outputs.tag }} 已存在，版本号未变更，跳过构建与发布。"
