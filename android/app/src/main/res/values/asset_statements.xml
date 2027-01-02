@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android Credential Manager / Digital Asset Links 所需的 app -> website 关联声明。
+         两处 include 分别与 Android 原生 setOrigin(https://aoss.tuuz.cc:433) 及标准 443 端口对应，
+         指纹与包名必须和签名的 APK 一致（见 android/debug.keystore）。 -->
+    <string name="asset_statements" translatable="false">[{\"include\": \"https://aoss.tuuz.cc:433/.well-known/assetlinks.json\"},{\"include\": \"https://aoss.tuuz.cc/.well-known/assetlinks.json\"}]</string>
+</resources>

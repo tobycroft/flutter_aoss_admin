@@ -31,7 +31,19 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Digital Asset Links：让 Android 在安装/更新时校验应用与 aoss.tuuz.cc 的关联，
+                 供 Credential Manager 创建/读取该域名的通行密钥使用。 -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="aoss.tuuz.cc"/>
+            </intent-filter>
         </activity>
+        <!-- 应用侧声明信任的 assetlinks.json 地址，与服务端 .well-known/assetlinks.json 双向匹配。 -->
+        <meta-data
+            android:name="asset_statements"
+            android:resource="@string/asset_statements" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
