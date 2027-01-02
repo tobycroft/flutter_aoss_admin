@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -380,6 +384,55 @@ class _DnsMigrateTabState extends ConsumerState<DnsMigrateTab>
     );
   }
 
+  Future<void> _showHistoryLogs(Map<String, dynamic> row) async {
+    try {
+      final data = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+            '/admin/dns_migrate/detail',
+            params: {'id': row['id']},
+          );
+      if (!mounted) return;
+      final logs = asMapList(data['logs']);
+      final scheme = Theme.of(context).colorScheme;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('迁移日志 #${textOf(data['id'])}'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 420,
+            child: logs.isEmpty
+                ? const Center(child: Text('暂无迁移日志'))
+                : ListView.builder(
+                    itemCount: logs.length,
+                    itemBuilder: (_, index) {
+                      final log = logs[index];
+                      final level = log['level']?.toString();
+                      Color color = scheme.onSurfaceVariant;
+                      if (level == 'success') color = Colors.green;
+                      if (level == 'error') color = scheme.error;
+                      if (level == 'warn') color = Colors.orange;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '${textOf(log['time'], fallback: '')} '
+                          '${(log['domain']?.toString() ?? '').isNotEmpty ? '[${log['domain']}] ' : ''}'
+                          '${textOf(log['message'], fallback: '')}',
+                          style: TextStyle(fontSize: 12, height: 1.4, fontFamily: 'monospace', color: color),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
   Widget _buildHistoryCard(Map<String, dynamic> row) {
     final scheme = Theme.of(context).colorScheme;
     final verified = flagOn(row['verified']);
@@ -394,6 +447,10 @@ class _DnsMigrateTabState extends ConsumerState<DnsMigrateTab>
                   _migrationDirections[row['direction']?.toString()] ?? textOf(row['direction']),
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                 ),
+              ),
+              TextButton(
+                onPressed: () => _showHistoryLogs(row),
+                child: const Text('查看日志', style: TextStyle(fontSize: 12)),
               ),
               StatusPill(verified ? '验证通过' : '验证未通过', ok: verified),
               const SizedBox(width: 6),
@@ -439,11 +496,30 @@ class _MigrationDialogState extends ConsumerState<_MigrationDialog> {
   String? _error;
   Map<String, dynamic>? _plan;
   Map<String, dynamic>? _result;
+  Map<String, dynamic>? _taskState;
+  final List<Map<String, dynamic>> _logs = [];
+  CancelToken? _taskCancel;
+  final ScrollController _logScroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _loadPreview();
+  }
+
+  @override
+  void dispose() {
+    _taskCancel?.cancel();
+    _logScroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollLogs() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_logScroll.hasClients) {
+        _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
+      }
+    });
   }
 
   Future<void> _loadPreview() async {
@@ -487,29 +563,325 @@ class _MigrationDialogState extends ConsumerState<_MigrationDialog> {
       confirmText: '确认执行',
     );
     if (!ok || !mounted) return;
-    setState(() => _executing = true);
+    setState(() {
+      _executing = true;
+      _result = null;
+      _logs.clear();
+      _taskState = {
+        'status': 'running',
+        'phase': 'preparing',
+        'message': '正在创建迁移任务…',
+        'total_domains': domainCount,
+        'done_domains': 0,
+        'total_records': changes,
+        'done_records': 0,
+        'created': 0,
+        'updated': 0,
+        'skipped': 0,
+        'failed': 0,
+      };
+    });
     try {
       final data = await ref
           .read(apiClientProvider)
           .postSlow<Map<String, dynamic>>('/admin/dns_migrate/execute', widget.body);
+      final taskId = textOf(data['task_id'], fallback: '');
+      if (taskId.isEmpty) throw Exception('后端未返回迁移任务 ID');
       if (!mounted) return;
       setState(() {
-        _result = data;
-        _plan = data;
+        _taskState = {
+          ...?_taskState,
+          'task_id': taskId,
+          'history_id': data['history_id'],
+        };
       });
-      final verified = flagOn(data['verified']);
-      showSnack(
-        context,
-        verified
-            ? '迁移完成且自动验证通过：${textOf(data['verification_message'])}'
-            : '迁移完成但自动验证未通过：${textOf(data['verification_message'])}',
-        error: !verified,
-      );
+      await _connectTaskStream(taskId);
     } catch (e) {
-      if (mounted) showSnack(context, '$e', error: true);
-    } finally {
-      if (mounted) setState(() => _executing = false);
+      if (mounted) {
+        setState(() => _executing = false);
+        showSnack(context, '$e', error: true);
+      }
     }
+  }
+
+  Future<void> _connectTaskStream(String taskId) async {
+    _taskCancel?.cancel();
+    final cancel = CancelToken();
+    _taskCancel = cancel;
+    final buffer = StringBuffer();
+    try {
+      final dio = ref.read(dioProvider);
+      final resp = await dio.get<ResponseBody>(
+        '/admin/dns_migrate/stream',
+        queryParameters: {'task_id': taskId},
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: {'Accept': 'text/event-stream'},
+          receiveTimeout: const Duration(minutes: 5),
+        ),
+        cancelToken: cancel,
+      );
+      final body = resp.data;
+      if (body == null) throw Exception('迁移进度流为空');
+      final lines = body.stream
+          .map<List<int>>((chunk) => chunk)
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
+      await for (final line in lines) {
+        if (!mounted || cancel.isCancelled || _result != null) return;
+        if (line.isEmpty) {
+          _dispatchTaskSse(buffer.toString());
+          buffer.clear();
+        } else if (line.startsWith('data:')) {
+          buffer.write(line.substring(5).trim());
+        }
+      }
+      if (!mounted || cancel.isCancelled || _result != null) return;
+      await _recoverTaskDetail(taskId);
+    } catch (e) {
+      if (!mounted || cancel.isCancelled) return;
+      if (_executing) {
+        await _recoverTaskDetail(taskId);
+      } else {
+        showSnack(context, '$e', error: true);
+      }
+    }
+  }
+
+  void _dispatchTaskSse(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return;
+    try {
+      final payload = jsonDecode(text);
+      if (payload is Map) {
+        _handleTaskEvent(Map<String, dynamic>.from(payload));
+      }
+    } catch (_) {
+      // 忽略心跳或无法解析的数据块。
+    }
+  }
+
+  void _handleTaskEvent(Map<String, dynamic> event) {
+    switch (event['type']) {
+      case 'snapshot':
+      case 'state':
+        final state = event['state'];
+        if (state is Map) {
+          final parsed = Map<String, dynamic>.from(state);
+          if (!mounted) return;
+          setState(() => _taskState = parsed);
+          if (parsed['status'] != null && parsed['status'] != 'running' && parsed['result'] is Map) {
+            _finishTask(parsed);
+          }
+        }
+        break;
+      case 'log':
+        final log = event['log'];
+        if (log is Map && mounted) {
+          setState(() => _logs.add(Map<String, dynamic>.from(log)));
+          _scrollLogs();
+        }
+        break;
+      case 'done':
+        final state = event['state'];
+        if (state is Map) {
+          final parsed = Map<String, dynamic>.from(state);
+          if (!mounted) return;
+          setState(() => _taskState = parsed);
+          if (parsed['result'] is Map) {
+            _finishTask(parsed);
+          } else {
+            setState(() => _executing = false);
+          }
+        }
+        break;
+      case 'error':
+        if (mounted) {
+          showSnack(context, textOf(event['message'], fallback: '迁移进度推送失败'), error: true);
+        }
+        break;
+    }
+  }
+
+  void _finishTask(Map<String, dynamic> state) {
+    if (_result != null) return;
+    final rawResult = state['result'];
+    if (rawResult is! Map) return;
+    final result = Map<String, dynamic>.from(rawResult);
+    if ((intOf(result['migration_id']) ?? 0) == 0) {
+      result['migration_id'] = state['history_id'] ?? state['task_id'];
+    }
+    if (!mounted) return;
+    setState(() {
+      _executing = false;
+      _result = result;
+      _plan = result;
+    });
+    _taskCancel?.cancel();
+    final verified = flagOn(result['verified']);
+    showSnack(
+      context,
+      verified
+          ? '迁移完成且自动验证通过：${textOf(result['verification_message'])}'
+          : '迁移完成但自动验证未通过：${textOf(result['verification_message'])}',
+      error: !verified,
+    );
+  }
+
+  Future<void> _recoverTaskDetail(String taskId) async {
+    try {
+      final data = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+            '/admin/dns_migrate/detail',
+            params: {'id': taskId},
+          );
+      if (!mounted) return;
+      final logs = asMapList(data['logs']);
+      if (logs.isNotEmpty) {
+        setState(() {
+          _logs
+            ..clear()
+            ..addAll(logs);
+        });
+      }
+      final status = data['status']?.toString() ?? '';
+      final detail = data['detail'];
+      if (status.isNotEmpty && status != 'running' && detail is Map && detail.isNotEmpty) {
+        final result = Map<String, dynamic>.from(detail);
+        result['migration_id'] ??= data['id'];
+        _finishTask({
+          'history_id': data['id'],
+          'task_id': taskId,
+          'status': status,
+          'result': result,
+        });
+        return;
+      }
+    } catch (_) {
+      // 回退读取失败时按当前状态结束执行状态。
+    }
+    if (mounted) setState(() => _executing = false);
+  }
+
+  String _phaseLabel(dynamic phase) {
+    switch (phase?.toString()) {
+      case 'preparing': return '准备迁移计划';
+      case 'migrating': return '执行迁移';
+      case 'verifying': return '自动验证';
+      case 'done': return '已完成';
+      default: return phase?.toString() ?? '';
+    }
+  }
+
+  String _logLevelLabel(dynamic level) {
+    switch (level?.toString()) {
+      case 'success': return '成功';
+      case 'warn': return '提示';
+      case 'error': return '错误';
+      default: return '信息';
+    }
+  }
+
+  Color _logLevelColor(BuildContext context, dynamic level) {
+    switch (level?.toString()) {
+      case 'success': return Colors.green;
+      case 'error': return Theme.of(context).colorScheme.error;
+      case 'warn': return Colors.orange;
+      default: return Theme.of(context).colorScheme.onSurfaceVariant;
+    }
+  }
+
+  Widget _buildTaskPanel(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final state = _taskState!;
+    final totalDomains = intOf(state['total_domains']) ?? 0;
+    final doneDomains = intOf(state['done_domains']) ?? 0;
+    final totalRecords = intOf(state['total_records']) ?? 0;
+    final doneRecords = intOf(state['done_records']) ?? 0;
+    final finished = state['status'] != null && state['status'] != 'running';
+    final domainValue = totalDomains <= 0 ? (finished ? 1.0 : 0.0) : (doneDomains / totalDomains).clamp(0.0, 1.0);
+    final recordValue = totalRecords <= 0 ? (finished ? 1.0 : 0.0) : (doneRecords / totalRecords).clamp(0.0, 1.0);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${_executing ? '迁移进行中' : '迁移已结束'} · ${_phaseLabel(state['phase'])}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (_executing) StatusPill('后台执行中', ok: true),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '任务 #${textOf(state['task_id'], fallback: '—')} · ${textOf(state['message'], fallback: '')}',
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 8),
+          Text('域名进度 $doneDomains / $totalDomains', style: const TextStyle(fontSize: 12)),
+          const SizedBox(height: 3),
+          LinearProgressIndicator(value: domainValue.toDouble(), minHeight: 5),
+          const SizedBox(height: 8),
+          Text(
+            '记录进度 $doneRecords / $totalRecords（新增 ${textOf(state['created'], fallback: '0')} / '
+            '更新 ${textOf(state['updated'], fallback: '0')} / 跳过 ${textOf(state['skipped'], fallback: '0')} / '
+            '失败 ${textOf(state['failed'], fallback: '0')}）',
+            style: const TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 3),
+          LinearProgressIndicator(value: recordValue.toDouble(), minHeight: 5),
+          const SizedBox(height: 8),
+          if (_logs.isEmpty)
+            Text(_executing ? '等待迁移日志…' : '暂无迁移日志',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  border: Border.all(color: scheme.outlineVariant),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: ListView.builder(
+                  controller: _logScroll,
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  itemCount: _logs.length,
+                  itemBuilder: (context, index) {
+                    final log = _logs[index];
+                    final level = log['level'];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        '${textOf(log['time'], fallback: '')} [${_logLevelLabel(level)}]'
+                        '${(log['domain']?.toString() ?? '').isNotEmpty ? ' [${log['domain']}]' : ''} '
+                        '${textOf(log['message'], fallback: '')}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.4,
+                          fontFamily: 'monospace',
+                          color: _logLevelColor(context, level),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   String _actionLabel(dynamic action) {
@@ -555,7 +927,7 @@ class _MigrationDialogState extends ConsumerState<_MigrationDialog> {
                       children: [
                         Text(result == null ? '迁移预览 · ${widget.directionLabel}' : '迁移结果与自动验证',
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        Text('预览不修改远端记录；确认执行后自动验证目标解析记录',
+                        Text('预览不修改远端记录；确认后后台执行，实时显示迁移进度与日志并自动验证',
                             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
                       ],
                     ),
@@ -578,6 +950,10 @@ class _MigrationDialogState extends ConsumerState<_MigrationDialog> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              if (_taskState != null) ...[
+                                _buildTaskPanel(context),
+                                const SizedBox(height: 10),
+                              ],
                               if (result != null) ...[
                                 Container(
                                   width: double.infinity,
