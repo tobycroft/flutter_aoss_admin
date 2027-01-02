@@ -46,6 +46,11 @@ dependencies:
   socks5_proxy: ^2.1.2
   passkeys: ^2.24.2
 
+dependency_overrides:
+  # 定制 Android passkey 插件的 Origin，适配 aoss.tuuz.cc:433。
+  passkeys_android:
+    path: packages/passkeys_android
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

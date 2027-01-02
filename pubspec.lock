@@ -518,12 +518,11 @@ packages:
     source: hosted
     version: "2.24.2"
   passkeys_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: passkeys_android
-      sha256: "2b070609a4278a07e653b4404f2cc2e525718c3fc19bd2b4dc52f09083f0705b"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/passkeys_android"
+      relative: true
+    source: path
     version: "2.15.0"
   passkeys_darwin:
     dependency: transitive

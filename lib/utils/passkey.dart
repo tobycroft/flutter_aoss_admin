@@ -1,14 +1,25 @@
+import 'package:flutter/foundation.dart';
 import 'package:passkeys/exceptions.dart';
 
 import '../api/api_exception.dart';
 
-/// 通行密钥（Passkey）使用的依赖方域名：与 Web 管理端保持同一 RPID，
-/// 这样浏览器与 App 创建的密钥都属于 aoss.tuuz.cc，可跨端通用。
-const passkeyOrigin = 'https://aoss.tuuz.cc';
+/// Web 管理端与 Android 端实际可访问的前端 Origin（433 端口）。
+/// 与 Web 管理端保持同一 RPID aoss.tuuz.cc，创建出的密钥可跨端通用。
+const passkeyFrontendOrigin = 'https://aoss.tuuz.cc:433';
 
-/// 原生 App 请求没有浏览器 Origin，显式带上管理端站点 Origin，
-/// 让服务端解析出统一的 RPID 并校验来源白名单。
-const passkeyOriginHeaders = <String, String>{'Origin': passkeyOrigin};
+/// iOS 原生 ASAuthorization 生成 clientDataJSON 时使用标准无端口 Origin，
+/// 因此非 Android 平台仍使用不带端口的地址。
+const passkeyNativeOrigin = 'https://aoss.tuuz.cc';
+
+/// 原生 App 请求没有浏览器 Origin，显式带上与原生通行密钥客户端一致的
+/// Origin，让服务端解析出统一的 RPID 并校验来源白名单。
+/// Android 定制插件 setOrigin 使用 passkeyFrontendOrigin，其他平台使用
+/// passkeyNativeOrigin，两边必须保持一致才能通过服务端校验。
+Map<String, String> get passkeyOriginHeaders => {
+  'Origin': !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      ? passkeyFrontendOrigin
+      : passkeyNativeOrigin,
+};
 
 /// 把通行密钥相关异常转换为面向用户的中文提示。
 String friendlyPasskeyError(Object error) {
