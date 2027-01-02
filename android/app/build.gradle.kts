@@ -29,11 +29,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            // 使用仓库内固定的签名证书，避免每次 CI 在全新 runner 上生成新的
+            // debug keystore 导致 APK 签名不一致、无法覆盖升级（冲突签名），
+            // 同时保证 Android 通行密钥的 assetlinks.json 指纹稳定。
+            storeFile = file("../debug.keystore")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

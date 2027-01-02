@@ -165,13 +165,6 @@ jobs:
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
-      - name: Use fixed Android debug keystore
-        if: steps.release.outputs.exists == 'false'
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.android"
-          cp android/debug.keystore "$HOME/.android/debug.keystore"
-
       - name: Install dependencies
         if: steps.release.outputs.exists == 'false'
         run: flutter pub get
