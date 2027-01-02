@@ -53,15 +53,43 @@ class _AossAdminAppState extends ConsumerState<AossAdminApp> {
     });
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final oledEnabled = ref.watch(oledEnabledProvider);
     final light = ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
       useMaterial3: true,
     );
+    final baseDarkScheme = ColorScheme.fromSeed(
+      seedColor: Colors.blue,
+      brightness: Brightness.dark,
+    );
+    final darkScheme = oledEnabled
+        ? baseDarkScheme.copyWith(
+            surface: Colors.black,
+            surfaceContainerLowest: Colors.black,
+            surfaceContainerLow: const Color(0xFF080808),
+            surfaceContainer: const Color(0xFF0D0D0D),
+            surfaceContainerHigh: const Color(0xFF141414),
+            surfaceContainerHighest: const Color(0xFF1B1B1B),
+          )
+        : baseDarkScheme;
     final dark = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Colors.blue,
-        brightness: Brightness.dark,
-      ),
+      colorScheme: darkScheme,
+      scaffoldBackgroundColor: oledEnabled ? Colors.black : null,
+      canvasColor: oledEnabled ? Colors.black : null,
+      appBarTheme: oledEnabled
+          ? const AppBarTheme(
+              backgroundColor: Colors.black,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+            )
+          : null,
+      navigationBarTheme: oledEnabled
+          ? const NavigationBarThemeData(
+              backgroundColor: Colors.black,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+            )
+          : null,
       useMaterial3: true,
     );
     return MaterialApp.router(

@@ -151,6 +151,21 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             subtitle: Text(_themeLabel(ref.watch(themeModeProvider))),
             onTap: () => _pickThemeMode(ref),
           ),
+          ListTile(
+            leading: const Icon(Icons.contrast),
+            title: const Text('OLED 纯黑'),
+            subtitle: const Text('深色模式下使用纯黑背景，降低屏幕功耗'),
+            trailing: Switch(
+              value: ref.watch(oledEnabledProvider),
+              onChanged: (value) async {
+                final isLight = Theme.of(context).brightness == Brightness.light;
+                await ref.read(oledEnabledProvider.notifier).setEnabled(value);
+                if (value && isLight) {
+                  await ref.read(themeModeProvider.notifier).setMode(ThemeMode.dark);
+                }
+              },
+            ),
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.logout),
