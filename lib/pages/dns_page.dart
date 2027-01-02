@@ -5,6 +5,7 @@ import 'dns_ai_tab.dart';
 import 'dns_automation_tabs.dart';
 import 'dns_backup_tab.dart';
 import 'dns_common.dart';
+import 'dns_migrate_tab.dart';
 import 'dns_records_tabs.dart';
 
 /// DNS 管理：对齐 Web 端「DNS 管理」分组，含账号、域名、解析记录、
@@ -31,6 +32,7 @@ class _DnsPageState extends ConsumerState<DnsPage>
     'Callback',
     'Callback 日志',
     'DNS 备份',
+    'DNS 迁移',
   ];
 
   @override
@@ -85,6 +87,7 @@ class _DnsPageState extends ConsumerState<DnsPage>
           const DnsCallbackTab(),
           const DnsCallbackLogTab(),
           const DnsBackupTab(),
+          const DnsMigrateTab(),
         ],
       ),
     );

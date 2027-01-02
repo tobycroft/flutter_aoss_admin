@@ -48,6 +48,17 @@ String dnsProviderLabel(String provider) {
   return provider.isEmpty ? '—' : provider;
 }
 
+String dnsAccountAccessIdLabel(String provider) {
+  if (provider == 'cloudflare') return 'Cloudflare Account ID';
+  if (provider == 'aliyun') return 'AccessKey ID';
+  return 'DNSPod API ID';
+}
+
+String dnsAccountSecretLabel(String provider) {
+  if (provider == 'aliyun') return 'AccessKey Secret';
+  return 'API Token';
+}
+
 String dnsStatusLabel(dynamic status) {
   final text = status?.toString().toLowerCase() ?? '';
   if (text == 'enable' || text == '1' || text == 'true') return '启用';

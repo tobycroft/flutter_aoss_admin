@@ -124,10 +124,13 @@ class _DnsAccountsTabState extends ConsumerState<DnsAccountsTab>
     setState(() => _busy.add(id));
     try {
       if (test) {
-        await ref
+        final data = await ref
             .read(apiClientProvider)
-            .postSlow<dynamic>('/admin/dnspod/test', {'id': id});
-        if (mounted) showSnack(context, '测试成功：API 凭据可用');
+            .postSlow<dynamic>('/admin/dns_account/test', {'id': id});
+        final message = data is Map ? (data['message']?.toString() ?? '') : '';
+        if (mounted) {
+          showSnack(context, message.isNotEmpty ? '测试成功：$message' : '测试成功：API 凭据可用');
+        }
       } else {
         final data = await ref
             .read(apiClientProvider)
@@ -302,8 +305,8 @@ class _DnsAccountsTabState extends ConsumerState<DnsAccountsTab>
             ],
           ),
           const Divider(height: 16),
-          MetaRow('Access ID', textOf(row['access_id'])),
-          MetaRow('密钥 / Token', textOf(row['access_secret']), mono: true),
+          MetaRow(dnsAccountAccessIdLabel(provider), textOf(row['access_id'])),
+          MetaRow(dnsAccountSecretLabel(provider), textOf(row['access_secret']), mono: true),
           MetaRow('同步间隔', '${textOf(row['sync_interval'])} 秒'),
           MetaRow(
             '最低 TTL',
@@ -329,7 +332,7 @@ class _DnsAccountsTabState extends ConsumerState<DnsAccountsTab>
                 icon: const Icon(Icons.sync, size: 16),
                 label: const Text('立即同步'),
               ),
-              if (provider == 'dnspod')
+              if (['dnspod', 'aliyun', 'cloudflare'].contains(provider))
                 TextButton.icon(
                   onPressed: busy ? null : () => _syncAccount(row, test: true),
                   icon: const Icon(Icons.wifi_tethering, size: 16),
@@ -484,15 +487,23 @@ class _DnsAccountFormPageState extends ConsumerState<_DnsAccountFormPage> {
           ),
           dnsTextField(label: '账号名称 *', controller: _name),
           dnsTextField(
-            label: 'Access ID / API ID',
+            label: _provider == 'cloudflare'
+                ? 'Cloudflare Account ID（可选）'
+                : dnsAccountAccessIdLabel(_provider),
             controller: _accessId,
-            helper: 'DNSPod 填 API ID；阿里云/Cloudflare 填 AccessKey ID 或 API Token 标识',
+            helper: _provider == 'cloudflare'
+                ? '用于 DNS 迁移时自动创建 Zone，可留空；留空时只能迁移到 Cloudflare 已存在的域名'
+                : (_provider == 'aliyun'
+                    ? '阿里云 AccessKey ID'
+                    : 'DNSPod API ID（数字）'),
           ),
           dnsTextField(
-            label: '密钥 / Token *',
+            label: _provider == 'aliyun' ? 'AccessKey Secret *' : 'API Token *',
             controller: _accessSecret,
             obscureText: _obscure,
-            helper: _isEdit ? '列表中显示为掩码；保持不变或重新填写均可' : null,
+            helper: _isEdit
+                ? '列表中显示为掩码；保持不变或重新填写均可'
+                : (_provider == 'cloudflare' ? 'Cloudflare API Token（需 Zone 读取与 DNS 编辑权限）' : null),
             suffixIcon: IconButton(
               icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
               onPressed: () => setState(() => _obscure = !_obscure),
