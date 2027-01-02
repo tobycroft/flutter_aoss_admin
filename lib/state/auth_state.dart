@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:passkeys/authenticator.dart';
+import 'package:passkeys/types.dart';
 
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
+import '../utils/passkey.dart';
 
 @immutable
 class AdminUser {
@@ -37,17 +40,9 @@ class AuthState {
   final bool loggedIn;
   final AdminUser? user;
 
-  const AuthState({
-    this.booting = true,
-    this.loggedIn = false,
-    this.user,
-  });
+  const AuthState({this.booting = true, this.loggedIn = false, this.user});
 
-  AuthState copyWith({
-    bool? booting,
-    bool? loggedIn,
-    AdminUser? user,
-  }) {
+  AuthState copyWith({bool? booting, bool? loggedIn, AdminUser? user}) {
     return AuthState(
       booting: booting ?? this.booting,
       loggedIn: loggedIn ?? this.loggedIn,
@@ -95,6 +90,35 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (turnstileToken != null && turnstileToken.isNotEmpty)
         'turnstile_token': turnstileToken,
     });
+    await _applyLoginData(data);
+  }
+
+  /// 通行密钥（Passkey）登录：无需用户名密码与验证码。
+  Future<void> loginWithPasskey() async {
+    final begin = await _api.postJson<Map<String, dynamic>>(
+      '/admin/login/passkey/begin',
+      const <String, dynamic>{},
+      passkeyOriginHeaders,
+    );
+    final options = begin['options'];
+    final publicKey = options is Map ? options['publicKey'] : null;
+    if (publicKey is! Map) {
+      throw ApiException('服务端返回的密钥登录参数无效');
+    }
+    final request = AuthenticateRequestType.fromJson(
+      Map<String, dynamic>.from(publicKey),
+      preferImmediatelyAvailableCredentials: false,
+    );
+    final credential = await PasskeyAuthenticator().authenticate(request);
+    final data = await _api.postJson<Map<String, dynamic>>(
+      '/admin/login/passkey/finish',
+      {'ceremony_id': begin['ceremony_id'], 'credential': credential.toJson()},
+      passkeyOriginHeaders,
+    );
+    await _applyLoginData(data);
+  }
+
+  Future<void> _applyLoginData(Map<String, dynamic> data) async {
     final token = data['token']?.toString() ?? '';
     if (token.isEmpty) {
       throw ApiException('登录响应缺少 token');
@@ -103,9 +127,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final userMap = data['user'];
     state = state.copyWith(
       loggedIn: true,
-      user: userMap is Map<String, dynamic>
-          ? AdminUser.fromMap(userMap)
-          : null,
+      user: userMap is Map<String, dynamic> ? AdminUser.fromMap(userMap) : null,
     );
   }
 

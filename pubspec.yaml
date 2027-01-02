@@ -44,6 +44,7 @@ dependencies:
   open_file: ^4.0.0
   webview_flutter: ^4.14.1
   socks5_proxy: ^2.1.2
+  passkeys: ^2.24.2
 
 dev_dependencies:
   flutter_test:

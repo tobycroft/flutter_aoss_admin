@@ -18,8 +18,9 @@ final storageProvider = Provider<FlutterSecureStorage>((ref) {
 });
 
 /// 可被覆盖的 baseUrl（测试/切环境时用）。
-final baseUrlProvider =
-    StateNotifierProvider<BaseUrlNotifier, String>((ref) => BaseUrlNotifier());
+final baseUrlProvider = StateNotifierProvider<BaseUrlNotifier, String>(
+  (ref) => BaseUrlNotifier(),
+);
 
 class BaseUrlNotifier extends StateNotifier<String> {
   BaseUrlNotifier() : super(defaultBaseUrl);
@@ -56,7 +57,8 @@ final dioProvider = Provider<Dio>((ref) {
         handler.next(options);
       },
       onResponse: (response, handler) {
-        final rawSetCookies = response.headers['set-cookie'] ??
+        final rawSetCookies =
+            response.headers['set-cookie'] ??
             response.headers.map.entries
                 .where((e) => e.key.toLowerCase() == 'set-cookie')
                 .expand((e) => e.value);
@@ -126,23 +128,34 @@ class ApiClient {
 
   /// 长耗时请求（DNS 同步 / AI 对话 / 备份恢复），单独放宽接收超时。
   Future<T> postSlow<T>(String path, [Map<String, dynamic>? body]) async {
-    return _wrap<T>(() => _dio.post<dynamic>(
-          path,
-          data: body ?? const {},
-          options: Options(
-            receiveTimeout: const Duration(minutes: 10),
-            sendTimeout: const Duration(minutes: 2),
-          ),
-        ));
+    return _wrap<T>(
+      () => _dio.post<dynamic>(
+        path,
+        data: body ?? const {},
+        options: Options(
+          receiveTimeout: const Duration(minutes: 10),
+          sendTimeout: const Duration(minutes: 2),
+        ),
+      ),
+    );
   }
 
   /// JSON 请求体：后端部分接口（如冷热丢失文件批量删除）要求 ShouldBindJSON。
-  Future<T> postJson<T>(String path, [Map<String, dynamic>? body]) async {
-    return _wrap<T>(() => _dio.post<dynamic>(
-          path,
-          data: body ?? const {},
-          options: Options(contentType: Headers.jsonContentType),
-        ));
+  Future<T> postJson<T>(
+    String path, [
+    Map<String, dynamic>? body,
+    Map<String, String>? headers,
+  ]) async {
+    return _wrap<T>(
+      () => _dio.post<dynamic>(
+        path,
+        data: body ?? const {},
+        options: Options(
+          contentType: Headers.jsonContentType,
+          headers: headers,
+        ),
+      ),
+    );
   }
 
   Future<T> _wrap<T>(Future<Response<dynamic>> Function() send) async {
@@ -158,12 +171,18 @@ class ApiClient {
           // 会话失效：清理并通知 auth state。
           await clearToken();
           _ref.read(authStateProvider.notifier).forceLogout();
-          throw ApiException(raw['echo']?.toString() ?? '登录已失效',
-              code: code, status: resp.statusCode ?? 0);
+          throw ApiException(
+            raw['echo']?.toString() ?? '登录已失效',
+            code: code,
+            status: resp.statusCode ?? 0,
+          );
         }
         if (code != 0) {
-          throw ApiException(raw['echo']?.toString() ?? '请求失败（$code）',
-              code: code, status: resp.statusCode ?? 0);
+          throw ApiException(
+            raw['echo']?.toString() ?? '请求失败（$code）',
+            code: code,
+            status: resp.statusCode ?? 0,
+          );
         }
         final data = raw['data'];
         // 会话失效时服务端对 GET 请求会 302 到 /admin/login，Dio 跟随重定向后
@@ -194,14 +213,19 @@ class ApiClient {
         final rawCode = body['code'];
         final code = rawCode is int ? rawCode : int.tryParse('$rawCode');
         final message = body['echo']?.toString();
-        final isLoginSubmit = e.requestOptions.path.endsWith('/admin/login/index');
+        final isLoginSubmit = e.requestOptions.path.endsWith(
+          '/admin/login/index',
+        );
         if ((code == -1 || code == 401) && !isLoginSubmit) {
           await clearToken();
           _ref.read(authStateProvider.notifier).forceLogout();
         }
         if (message != null && message.isNotEmpty) {
-          throw ApiException(message,
-              code: code ?? 0, status: resp?.statusCode ?? 0);
+          throw ApiException(
+            message,
+            code: code ?? 0,
+            status: resp?.statusCode ?? 0,
+          );
         }
       }
       if (e.type == DioExceptionType.connectionTimeout ||
@@ -214,9 +238,5 @@ class ApiClient {
 }
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  return ApiClient(
-    ref.watch(dioProvider),
-    ref.watch(storageProvider),
-    ref,
-  );
+  return ApiClient(ref.watch(dioProvider), ref.watch(storageProvider), ref);
 });

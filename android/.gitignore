@@ -12,3 +12,6 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+# 固定的 Android 调试签名证书：确保每次 CI 打包签名指纹一致，
+# 通行密钥的 assetlinks.json 依赖该指纹，同时让 APK 可以覆盖升级。
+!debug.keystore

@@ -6,6 +6,7 @@ import '../state/proxy_state.dart';
 import '../state/theme_state.dart';
 import '../state/updater.dart';
 import '../widgets/update_dialog.dart';
+import 'passkey_page.dart';
 import 'proxy_page.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -17,10 +18,10 @@ class ProfilePage extends ConsumerStatefulWidget {
 
 class _ProfilePageState extends ConsumerState<ProfilePage> {
   String _themeLabel(ThemeMode mode) => switch (mode) {
-        ThemeMode.light => '亮色',
-        ThemeMode.dark => '暗色',
-        _ => '跟随系统',
-      };
+    ThemeMode.light => '亮色',
+    ThemeMode.dark => '暗色',
+    _ => '跟随系统',
+  };
 
   String _proxySubtitle(ProxyConfig proxy) {
     if (!proxy.enabled) return '仅用于检查更新与下载更新包';
@@ -36,7 +37,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final mode in [ThemeMode.system, ThemeMode.light, ThemeMode.dark])
+            for (final mode in [
+              ThemeMode.system,
+              ThemeMode.light,
+              ThemeMode.dark,
+            ])
               ListTile(
                 title: Text(_themeLabel(mode)),
                 trailing: mode == current
@@ -59,14 +64,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       context: context,
       barrierDismissible: false,
       builder: (_) => const AlertDialog(
-        content: Row(children: [
-          SizedBox(
+        content: Row(
+          children: [
+            SizedBox(
               width: 20,
               height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2)),
-          SizedBox(width: 16),
-          Text('正在检查更新…'),
-        ]),
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 16),
+            Text('正在检查更新…'),
+          ],
+        ),
       ),
     );
     try {
@@ -98,7 +106,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       body: ListView(
         children: [
           const SizedBox(height: 24),
-          Icon(Icons.account_circle, size: 80, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          Icon(
+            Icons.account_circle,
+            size: 80,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
           const SizedBox(height: 12),
           Text(
             (user?.nickname.isNotEmpty ?? false)
@@ -109,10 +121,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
           const SizedBox(height: 4),
           if (user?.isSuper == true)
-            Text('超级管理员',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary)),
+            Text(
+              '超级管理员',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
           const SizedBox(height: 32),
           ListTile(
             leading: const Icon(Icons.info_outline),
@@ -126,9 +139,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('检查更新'),
-            subtitle: Text(appChannel == 'preview'
-                ? '自动检查已开启 · 测试版通道'
-                : '自动检查已开启 · 正式版通道'),
+            subtitle: Text(
+              appChannel == 'preview' ? '自动检查已开启 · 测试版通道' : '自动检查已开启 · 正式版通道',
+            ),
             trailing: const Icon(Icons.chevron_right),
             onTap: _checkUpdate,
           ),
@@ -141,9 +154,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               onChanged: (value) =>
                   ref.read(proxyConfigProvider.notifier).setEnabled(value),
             ),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ProxyConfigPage()),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const ProxyConfigPage())),
           ),
           ListTile(
             leading: const Icon(Icons.brightness_6_outlined),
@@ -158,13 +171,24 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             trailing: Switch(
               value: ref.watch(oledEnabledProvider),
               onChanged: (value) async {
-                final isLight = Theme.of(context).brightness == Brightness.light;
+                final isLight =
+                    Theme.of(context).brightness == Brightness.light;
                 await ref.read(oledEnabledProvider.notifier).setEnabled(value);
                 if (value && isLight) {
-                  await ref.read(themeModeProvider.notifier).setMode(ThemeMode.dark);
+                  await ref
+                      .read(themeModeProvider.notifier)
+                      .setMode(ThemeMode.dark);
                 }
               },
             ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.key),
+            title: const Text('密钥配置'),
+            subtitle: const Text('管理本账号的通行密钥（指纹 / 面容登录）'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const PasskeyPage())),
           ),
           const Divider(),
           ListTile(

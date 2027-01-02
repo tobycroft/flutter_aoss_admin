@@ -8,6 +8,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
 import '../state/auth_state.dart';
+import '../utils/passkey.dart';
+
+enum _LoginMode { password, passkey }
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -20,13 +23,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _username = TextEditingController();
   final _password = TextEditingController();
   final _captcha = TextEditingController();
+  _LoginMode _mode = _LoginMode.password;
   bool _submitting = false;
   bool _obscure = true;
   String? _error;
 
   // 服务端决定验证码类型：turnstile（生产默认）或 gif（未配置 Turnstile 时）。
+  // 验证码不再随页面初始化加载，只有点击“登录”后才按需加载并弹出。
   String? _captchaType;
-  bool _needCaptcha = true;
+  bool _needCaptcha = false;
+  bool _captchaVisible = false;
+  bool _pendingTurnstileAutoSubmit = false;
   List<int>? _captchaBytes;
   String _turnstileSiteKey = '';
   String? _turnstileToken;
@@ -40,26 +47,31 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   static const _maxTurnstileRetries = 2;
 
   @override
-  void initState() {
-    super.initState();
-    _loadCaptchaChallenge();
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    _captcha.dispose();
+    super.dispose();
   }
 
-  Future<void> _loadCaptchaChallenge() async {
+  Future<bool> _loadCaptchaChallenge() async {
     try {
       final api = ref.read(apiClientProvider);
-      final data = await api.get<Map<String, dynamic>>('/admin/login/captcha_required');
-      if (!mounted) return;
+      final data = await api.get<Map<String, dynamic>>(
+        '/admin/login/captcha_required',
+      );
+      if (!mounted) return false;
       final need = data['need_captcha'] == true;
       if (!need) {
         setState(() {
           _needCaptcha = false;
           _captchaType = 'none';
+          _captchaVisible = false;
           _captchaBytes = null;
           _turnstileController = null;
           _error = null;
         });
-        return;
+        return true;
       }
       if (data['captcha_type']?.toString() == 'turnstile') {
         final siteKey = data['site_key']?.toString() ?? '';
@@ -73,24 +85,26 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           _captchaBytes = null;
           _error = null;
           _turnstileRetries = 0;
+          _turnstileController = null;
         });
-        _initTurnstile();
       } else {
         setState(() {
           _needCaptcha = true;
           _captchaType = 'gif';
           _turnstileToken = null;
           _turnstileController = null;
+          _error = null;
         });
-        await _loadCaptcha();
       }
+      return true;
     } catch (_) {
       if (mounted) {
         setState(() {
-          _captchaType = 'none';
+          _captchaType = null;
           _error = '验证码配置加载失败，请检查手机网络后重试';
         });
       }
+      return false;
     }
   }
 
@@ -116,6 +130,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       setState(() {
         _turnstileLoading = false;
         _turnstileError = true;
+        _pendingTurnstileAutoSubmit = false;
         _error = '人机验证配置缺失，请联系管理员';
       });
       return;
@@ -138,7 +153,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               raw == 'expired' ||
               raw == 'script_error' ||
               raw == 'load_timeout') {
-            final isLoadFailure = raw == 'script_error' || raw == 'load_timeout';
+            final isLoadFailure =
+                raw == 'script_error' || raw == 'load_timeout';
             if (isLoadFailure && _turnstileRetries < _maxTurnstileRetries) {
               _turnstileRetries++;
               setState(() {
@@ -156,6 +172,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               _turnstileToken = null;
               _turnstileError = raw == 'error' || isLoadFailure;
               _turnstileLoading = false;
+              _pendingTurnstileAutoSubmit = false;
             });
             return;
           }
@@ -164,13 +181,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             _turnstileError = false;
             _turnstileLoading = false;
           });
+          if (_pendingTurnstileAutoSubmit && raw.isNotEmpty) {
+            _pendingTurnstileAutoSubmit = false;
+            _submitPasswordLogin();
+          }
         },
       )
       ..loadHtmlString(
         _turnstileHtml(_turnstileSiteKey),
         baseUrl: ref.read(baseUrlProvider),
       );
-    _turnstileController = controller;
+    setState(() => _turnstileController = controller);
   }
 
   String _turnstileHtml(String siteKey) {
@@ -232,7 +253,7 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
 ''';
   }
 
-  Future<void> _refreshCaptcha() async {
+  Future<void> _refreshCaptcha({bool autoSubmit = false}) async {
     if (_captchaType == 'turnstile') {
       if (mounted) {
         setState(() {
@@ -241,6 +262,7 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
           _turnstileError = false;
           _turnstileRetries = 0;
           _turnstileController = null;
+          _pendingTurnstileAutoSubmit = autoSubmit;
         });
       }
       _initTurnstile();
@@ -252,19 +274,81 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
     }
   }
 
-  Future<void> _submit() async {
+  /// 点击“登录”后才加载验证码配置并弹出对应验证方式：
+  /// Turnstile 完成后自动提交，GIF 验证码由用户填写后再次点击登录。
+  Future<void> _onPasswordLoginPressed() async {
+    if (_submitting) return;
     final username = _username.text.trim();
     final password = _password.text;
     if (username.isEmpty || password.isEmpty) {
       setState(() => _error = '请输入用户名和密码');
       return;
     }
-    if (_needCaptcha && _captchaType == 'turnstile' &&
+
+    if (_captchaType == null) {
+      setState(() {
+        _submitting = true;
+        _error = null;
+      });
+      final loaded = await _loadCaptchaChallenge();
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _captchaVisible = loaded && _needCaptcha;
+      });
+      if (!loaded) return;
+      if (_needCaptcha) {
+        if (_captchaType == 'turnstile') {
+          setState(() => _pendingTurnstileAutoSubmit = true);
+          _initTurnstile();
+        } else {
+          await _loadCaptcha();
+        }
+        return;
+      }
+    }
+
+    if (_needCaptcha && _captchaVisible && _captchaType == 'turnstile') {
+      if (_turnstileToken == null || _turnstileToken!.isEmpty) {
+        if (_turnstileError || _turnstileController == null) {
+          setState(() {
+            _turnstileToken = null;
+            _turnstileLoading = true;
+            _turnstileError = false;
+            _turnstileRetries = 0;
+            _turnstileController = null;
+            _pendingTurnstileAutoSubmit = true;
+          });
+          _initTurnstile();
+        } else {
+          setState(() => _error = '请先完成人机验证');
+        }
+        return;
+      }
+    }
+
+    await _submitPasswordLogin();
+  }
+
+  Future<void> _submitPasswordLogin() async {
+    if (_submitting) return;
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _error = '请输入用户名和密码');
+      return;
+    }
+    if (_needCaptcha &&
+        _captchaVisible &&
+        _captchaType == 'turnstile' &&
         (_turnstileToken == null || _turnstileToken!.isEmpty)) {
       setState(() => _error = '请先完成人机验证');
       return;
     }
-    if (_needCaptcha && _captchaType == 'gif' && _captcha.text.trim().isEmpty) {
+    if (_needCaptcha &&
+        _captchaVisible &&
+        _captchaType == 'gif' &&
+        _captcha.text.trim().isEmpty) {
       setState(() => _error = '请输入验证码');
       return;
     }
@@ -273,34 +357,52 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
       _error = null;
     });
     try {
-      await ref.read(authStateProvider.notifier).login(
+      await ref
+          .read(authStateProvider.notifier)
+          .login(
             username,
             password,
-            captchaCode: _captchaType == 'gif' ? _captcha.text.trim() : null,
-            turnstileToken: _captchaType == 'turnstile' ? _turnstileToken : null,
+            captchaCode: _captchaType == 'gif' && _captchaVisible
+                ? _captcha.text.trim()
+                : null,
+            turnstileToken: _captchaType == 'turnstile' && _captchaVisible
+                ? _turnstileToken
+                : null,
           );
       // 路由监听 loggedIn 自动跳转，这里无需手动 navigator。
     } on ApiException catch (e) {
       setState(() {
         _error = e.message;
       });
-      _refreshCaptcha();
+      await _refreshCaptcha();
     } catch (_) {
       setState(() => _error = '网络请求失败');
-      _refreshCaptcha();
+      await _refreshCaptcha();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  /// 密钥登录直接调用系统通行密钥验证，不经过任何验证码流程。
+  Future<void> _submitPasskeyLogin() async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await ref.read(authStateProvider.notifier).loginWithPasskey();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = friendlyPasskeyError(e));
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
   Widget _buildCaptchaSection(BuildContext context) {
-    if (_captchaType == null) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      );
-    }
-    if (!_needCaptcha) {
+    if (!_captchaVisible || !_needCaptcha || _captchaType == null) {
       return const SizedBox.shrink();
     }
     if (_captchaType == 'turnstile') {
@@ -313,13 +415,13 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
             child: _turnstileError
                 ? Center(
                     child: TextButton(
-                      onPressed: _refreshCaptcha,
+                      onPressed: () => _refreshCaptcha(autoSubmit: true),
                       child: const Text('人机验证加载失败，点击重试'),
                     ),
                   )
                 : _turnstileController == null
-                    ? const Center(child: Text('正在加载人机验证...'))
-                    : WebViewWidget(controller: _turnstileController!),
+                ? const Center(child: Text('正在加载人机验证...'))
+                : WebViewWidget(controller: _turnstileController!),
           ),
           const SizedBox(height: 4),
           Center(
@@ -373,10 +475,20 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
         ),
         const SizedBox(height: 4),
         const Center(
-          child: Text('点击图片刷新验证码',
-              style: TextStyle(fontSize: 12, color: Colors.grey)),
+          child: Text(
+            '点击图片刷新验证码',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildError() {
+    if (_error == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Text(_error!, style: TextStyle(color: Colors.red[700])),
     );
   }
 
@@ -427,48 +539,130 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 32),
-              TextField(
-                controller: _username,
-                decoration: const InputDecoration(
-                  labelText: '用户名',
-                  prefixIcon: Icon(Icons.person_outline),
-                  border: OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _password,
-                obscureText: _obscure,
-                decoration: InputDecoration(
-                  labelText: '密码',
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
-                    onPressed: () => setState(() => _obscure = !_obscure),
+              const SizedBox(height: 28),
+              SegmentedButton<_LoginMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: _LoginMode.password,
+                    icon: Icon(Icons.password),
+                    label: Text('密码登录'),
                   ),
-                  border: const OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _submit(),
+                  ButtonSegment(
+                    value: _LoginMode.passkey,
+                    icon: Icon(Icons.fingerprint),
+                    label: Text('密钥登录'),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (selection) {
+                  if (_submitting) return;
+                  setState(() {
+                    _mode = selection.first;
+                    _error = null;
+                    if (_mode == _LoginMode.passkey) {
+                      _pendingTurnstileAutoSubmit = false;
+                    }
+                  });
+                },
               ),
-              _buildCaptchaSection(context),
-              if (_error != null) ...[
-                const SizedBox(height: 16),
-                Text(_error!, style: TextStyle(color: Colors.red[700])),
-              ],
               const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _submitting ? null : _submit,
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                child: _submitting
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('登 录'),
+              Visibility(
+                visible: _mode == _LoginMode.password,
+                maintainState: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _username,
+                      decoration: const InputDecoration(
+                        labelText: '用户名',
+                        prefixIcon: Icon(Icons.person_outline),
+                        border: OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.next,
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _password,
+                      obscureText: _obscure,
+                      decoration: InputDecoration(
+                        labelText: '密码',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscure ? Icons.visibility_off : Icons.visibility,
+                          ),
+                          onPressed: () => setState(() => _obscure = !_obscure),
+                        ),
+                        border: const OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _onPasswordLoginPressed(),
+                    ),
+                    _buildCaptchaSection(context),
+                    _buildError(),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: _submitting ? null : _onPasswordLoginPressed,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      child: _submitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('登 录'),
+                    ),
+                  ],
+                ),
+              ),
+              Visibility(
+                visible: _mode == _LoginMode.passkey,
+                maintainState: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 8),
+                    Icon(
+                      Icons.fingerprint,
+                      size: 64,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '使用通行密钥登录',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      '点击下方按钮后，使用当前设备的指纹、面容或锁屏密码验证身份，无需输入用户名、密码，也无需人机验证。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: Colors.grey),
+                    ),
+                    _buildError(),
+                    const SizedBox(height: 24),
+                    FilledButton.icon(
+                      onPressed: _submitting ? null : _submitPasskeyLogin,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      icon: _submitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.key),
+                      label: Text(_submitting ? '验证中…' : '使用密钥登录'),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
