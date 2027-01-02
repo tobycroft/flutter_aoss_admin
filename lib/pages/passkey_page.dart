@@ -5,6 +5,7 @@ import 'package:passkeys/types.dart';
 
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
+import '../utils/format.dart';
 import '../utils/passkey.dart';
 
 class PasskeyPage extends ConsumerStatefulWidget {
@@ -40,9 +41,9 @@ class _PasskeyPageState extends ConsumerState<PasskeyPage> {
   }
 
   String _formatTime(dynamic value) {
-    final text = value?.toString() ?? '';
+    final text = value?.toString().trim() ?? '';
     if (text.isEmpty || text == 'null') return '尚未使用';
-    return text.length >= 19 ? text.substring(0, 19) : text;
+    return formatDateTime(value);
   }
 
   Future<void> _load() async {

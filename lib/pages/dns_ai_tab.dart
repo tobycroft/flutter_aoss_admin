@@ -623,7 +623,7 @@ class _DnsAiTabState extends ConsumerState<DnsAiTab>
           if (expires.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('确认有效期至 $expires，过期后需重新发起删除。',
+              child: Text('确认有效期至 ${formatDateTime(expires)}，过期后需重新发起删除。',
                   style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
             ),
           const SizedBox(height: 10),

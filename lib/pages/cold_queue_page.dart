@@ -393,7 +393,7 @@ class _ColdQueuePageState extends ConsumerState<ColdQueuePage> {
             Text(
               executing
                   ? '已执行 ${_formatDuration(task['idle_ms'] ?? 0)}${((intOf(task['retry_count']) ?? 0) > 0) ? ' · 重试 ${intOf(task['retry_count'])}' : ''}'
-                  : '入队时间 ${_str(task['created_at'], fallback: '-')}',
+                  : '入队时间 ${(task['created_at'] ?? '').toString().isEmpty ? '-' : formatDateTime(task['created_at'])}',
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ],
@@ -467,7 +467,7 @@ class _ColdQueuePageState extends ConsumerState<ColdQueuePage> {
                       children: [
                         _statCard(context, '手动额度', '$quota', '有效期 ${_formatTtl(ttl)}'),
                         const SizedBox(width: 8),
-                        _statCard(context, '运行模式', modeLabel, '更新 ${_str(_stats['updated_at'], fallback: '—')}'),
+                        _statCard(context, '运行模式', modeLabel, '更新 ${formatDateTime(_stats['updated_at'])}'),
                       ],
                     ),
                     const SizedBox(height: 12),

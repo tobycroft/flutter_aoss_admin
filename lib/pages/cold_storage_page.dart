@@ -414,7 +414,7 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
   Widget _candidateCard(Map<String, dynamic> item) {
     final eligible = item['eligible'] == true;
     final scheme = Theme.of(context).colorScheme;
-    final baseline = textOf(item['baseline_time']);
+    final baseline = formatDateTime(item['baseline_time']);
     final lastAccess = _str(item, 'last_access_time');
     final bucketId = textOf(item['bucket_id']);
     return Container(

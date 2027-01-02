@@ -414,7 +414,7 @@ class _DnsMigrateTabState extends ConsumerState<DnsMigrateTab>
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Text(
-                          '${textOf(log['time'], fallback: '')} '
+                          '${formatDateTime(log['time'])} '
                           '${(log['domain']?.toString() ?? '').isNotEmpty ? '[${log['domain']}] ' : ''}'
                           '${textOf(log['message'], fallback: '')}',
                           style: TextStyle(fontSize: 12, height: 1.4, fontFamily: 'monospace', color: color),
@@ -864,7 +864,7 @@ class _MigrationDialogState extends ConsumerState<_MigrationDialog> {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 3),
                       child: Text(
-                        '${textOf(log['time'], fallback: '')} [${_logLevelLabel(level)}]'
+                        '${formatDateTime(log['time'])} [${_logLevelLabel(level)}]'
                         '${(log['domain']?.toString() ?? '').isNotEmpty ? ' [${log['domain']}]' : ''} '
                         '${textOf(log['message'], fallback: '')}',
                         style: TextStyle(
