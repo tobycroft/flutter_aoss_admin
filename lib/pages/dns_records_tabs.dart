@@ -755,7 +755,6 @@ class _DnsDomainsTabState extends ConsumerState<DnsDomainsTab>
     final scheme = Theme.of(context).colorScheme;
     final domainId = intOf(row['domain_id']) ?? 0;
     final name = row['name']?.toString() ?? '';
-    final status = row['status'];
     return DnsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -768,7 +767,6 @@ class _DnsDomainsTabState extends ConsumerState<DnsDomainsTab>
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
-              StatusPill(dnsStatusLabel(status), ok: dnsStatusOk(status)),
             ],
           ),
           const SizedBox(height: 4),

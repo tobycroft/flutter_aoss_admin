@@ -59,18 +59,6 @@ String dnsAccountSecretLabel(String provider) {
   return 'API Token';
 }
 
-String dnsStatusLabel(dynamic status) {
-  final text = status?.toString().toLowerCase() ?? '';
-  if (text == 'enable' || text == '1' || text == 'true') return '启用';
-  if (text == 'disable' || text == '0' || text == 'false') return '停用';
-  return text.isEmpty ? '—' : text;
-}
-
-bool dnsStatusOk(dynamic status) {
-  final text = status?.toString().toLowerCase() ?? '';
-  return text == 'enable' || text == '1' || text == 'true';
-}
-
 String callbackUrlFor(String token) {
   return '$defaultBaseUrl/callback/dns?token=$token&domain=#{domain}'
       '&ip=#{ip}&recordType=#{recordType}&ttl=#{ttl}';
