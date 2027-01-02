@@ -17,7 +17,10 @@ import 'proxy_state.dart';
 const gitRepo = 'tobycroft/flutter_aoss_admin';
 
 /// 发布通道：stable=正式版，preview=测试版（CI 通过 --dart-define 注入）。
-const appChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'stable');
+const appChannel = String.fromEnvironment(
+  'APP_CHANNEL',
+  defaultValue: 'stable',
+);
 
 @immutable
 class UpdateInfo {
@@ -76,7 +79,9 @@ class Updater {
         'https://api.github.com/repos/$gitRepo/releases?per_page=30',
         options: Options(headers: {'Accept': 'application/vnd.github+json'}),
       );
-      final raw = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+      final raw = resp.data is String
+          ? jsonDecode(resp.data as String)
+          : resp.data;
       if (raw is List) {
         for (final item in raw) {
           if (item is Map && item['prerelease'] == true) {
@@ -90,7 +95,9 @@ class Updater {
         'https://api.github.com/repos/$gitRepo/releases/latest',
         options: Options(headers: {'Accept': 'application/vnd.github+json'}),
       );
-      final raw = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+      final raw = resp.data is String
+          ? jsonDecode(resp.data as String)
+          : resp.data;
       if (raw is Map) {
         release = Map<String, dynamic>.from(raw);
       }
@@ -128,7 +135,10 @@ class Updater {
   }
 
   /// 下载 APK 到临时目录，返回文件。
-  Future<File> downloadApk(String url, void Function(int, int) onProgress) async {
+  Future<File> downloadApk(
+    String url,
+    void Function(int, int) onProgress,
+  ) async {
     _ensureProxyReady();
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/aoss_admin_update.apk');
@@ -136,9 +146,7 @@ class Updater {
       url,
       file.path,
       onReceiveProgress: onProgress,
-      options: Options(headers: {
-        'Accept': 'application/octet-stream',
-      }),
+      options: Options(headers: {'Accept': 'application/octet-stream'}),
     );
     return file;
   }
@@ -146,10 +154,12 @@ class Updater {
 
 final updaterProvider = Provider<Updater>((ref) {
   final proxy = ref.watch(proxyConfigProvider);
-  final dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 15),
-    receiveTimeout: const Duration(minutes: 5),
-  ));
+  final dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(minutes: 5),
+    ),
+  );
   if (proxy.isActive) {
     dio.httpClientAdapter = _buildUpdateProxyAdapter(proxy);
   }
@@ -162,8 +172,7 @@ HttpClientAdapter _buildUpdateProxyAdapter(ProxyConfig proxy) {
     createHttpClient: () {
       final client = HttpClient();
       if (proxy.kind == ProxyKind.http) {
-        final host =
-            proxy.host.contains(':') ? '[${proxy.host}]' : proxy.host;
+        final host = proxy.host.contains(':') ? '[${proxy.host}]' : proxy.host;
         client.findProxy = (uri) => 'PROXY $host:${proxy.port}';
       } else {
         // SOCKS5 通过 connectionFactory 自行完成握手后再交给 HttpClient，
@@ -171,10 +180,7 @@ HttpClientAdapter _buildUpdateProxyAdapter(ProxyConfig proxy) {
         client.findProxy = (uri) => 'DIRECT';
         client.connectionFactory = (uri, _, _) async {
           final future = _connectViaSocks5(proxy, uri);
-          return ConnectionTask.fromSocket(
-            future,
-            () => _closeQuietly(future),
-          );
+          return ConnectionTask.fromSocket(future, () => _closeQuietly(future));
         };
       }
       return client;
@@ -187,8 +193,9 @@ Future<Socket> _connectViaSocks5(ProxyConfig proxy, Uri uri) async {
   if (hosts.isEmpty) {
     throw SocketException('无法解析代理服务器地址：${proxy.host}');
   }
-  final targetPort =
-      uri.port == 0 ? (uri.scheme == 'https' ? 443 : 80) : uri.port;
+  final targetPort = uri.port == 0
+      ? (uri.scheme == 'https' ? 443 : 80)
+      : uri.port;
   final socks = await SocksTCPClient.connect(
     [ProxySettings(hosts.first, proxy.port)],
     InternetAddress(uri.host, type: InternetAddressType.unix),
@@ -209,7 +216,6 @@ final currentVersionProvider = FutureProvider<String>((ref) async {
   return '${info.version}+${info.buildNumber}';
 });
 
-const _autoCheckDelay = Duration(seconds: 3);
 const _autoCheckInterval = Duration(hours: 6);
 const _lastAutoCheckKey = 'aoss_update_last_auto_check_ms';
 const _skippedBuildKey = 'aoss_update_skipped_build';
@@ -224,23 +230,13 @@ class AutoUpdateState {
 
 /// 启动后自动检查更新：6 小时内不重复请求，失败静默，用户仍可在「我的」手动检查。
 final autoUpdateProvider =
-    NotifierProvider<AutoUpdateNotifier, AutoUpdateState>(AutoUpdateNotifier.new);
+    NotifierProvider<AutoUpdateNotifier, AutoUpdateState>(
+      AutoUpdateNotifier.new,
+    );
 
 class AutoUpdateNotifier extends Notifier<AutoUpdateState> {
-  Timer? _scheduleTimer;
-
   @override
   AutoUpdateState build() => const AutoUpdateState();
-
-  /// 延迟启动自动检查；ProviderScope 销毁时取消定时器。
-  void schedule() {
-    _scheduleTimer?.cancel();
-    _scheduleTimer = Timer(_autoCheckDelay, () {
-      _scheduleTimer = null;
-      check();
-    });
-    ref.onDispose(() => _scheduleTimer?.cancel());
-  }
 
   Future<void> check() async {
     try {

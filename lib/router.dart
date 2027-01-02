@@ -6,12 +6,20 @@ import 'state/auth_state.dart';
 import 'pages/login_page.dart';
 import 'pages/shell_page.dart';
 
+/// 全局根 Navigator Key：供更新弹窗等全局对话框在任意页面（含登录页）使用。
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
 final routerProvider = Provider<GoRouter>((ref) {
   final auth = ref.watch(authStateProvider);
   return GoRouter(
-    initialLocation: auth.booting ? '/splash' : (auth.loggedIn ? '/home' : '/login'),
+    navigatorKey: rootNavigatorKey,
+    initialLocation: auth.booting
+        ? '/splash'
+        : (auth.loggedIn ? '/home' : '/login'),
     redirect: (context, state) {
-      if (auth.booting) return state.matchedLocation == '/splash' ? null : '/splash';
+      if (auth.booting) {
+        return state.matchedLocation == '/splash' ? null : '/splash';
+      }
       final loggedIn = auth.loggedIn;
       final goingToLogin = state.matchedLocation == '/login';
       if (!loggedIn) return goingToLogin ? null : '/login';
@@ -31,8 +39,6 @@ class _Splash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: CircularProgressIndicator()),
-    );
+    return const Scaffold(body: Center(child: CircularProgressIndicator()));
   }
 }

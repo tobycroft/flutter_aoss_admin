@@ -24,14 +24,23 @@ class _AossAdminAppState extends ConsumerState<AossAdminApp> {
   @override
   void initState() {
     super.initState();
-    ref.read(autoUpdateProvider.notifier).schedule();
+    // App 一打开就立即检查更新：登录页也能弹出更新提示，
+    // 不再依赖进入首页后才触发检查。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(autoUpdateProvider.notifier).check();
+    });
   }
 
   Future<void> _showAutoUpdate(UpdateInfo info) async {
     if (!mounted) return;
+    // 使用根 Navigator 下的 OverlayContext，保证无论当前停留在登录页、
+    // 闪屏页还是首页，都能弹出更新与下载进度对话框。
+    final dialogContext = rootNavigatorKey.currentState?.overlay?.context;
+    if (dialogContext == null) return;
     final notifier = ref.read(autoUpdateProvider.notifier);
     await showUpdateDialog(
-      context: context,
+      context: dialogContext,
       info: info,
       updater: ref.read(updaterProvider),
       allowSkip: true,
